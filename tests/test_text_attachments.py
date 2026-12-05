@@ -74,7 +74,8 @@ class CitedFilesTest(unittest.IsolatedAsyncioTestCase):
         bot.timestamp.return_value = "10/11/2026 17:00"
         bot.describe_quoted = ChatBot.describe_quoted
         self.page = text_file("index.html", "<p>page</p>")
-        self.cited = mock.Mock(clean_content="Tiens, ta page !", attachments=[self.page], stickers=[])
+        self.cited = mock.Mock(clean_content="Tiens, ta page !", attachments=[self.page], stickers=[],
+                               message_snapshots=[])
         self.cited.author = bot.user
         bot.fetch_cited = mock.AsyncMock(return_value=self.cited)
 
@@ -96,6 +97,20 @@ class CitedFilesTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(texts, [])
         self.assertIn("[fichier texte « index.html » : trop long pour être relu avec ce message]", reply)
         self.page.read.assert_not_awaited()
+
+    async def test_cited_forward_read(self):
+        # Alice transfère un message qui porte notes.txt, Penta y répond : un transfert n'a ni texte ni fichier à
+        # lui, Rika doit lire le message d'origine (sinon elle voyait « (message vide) »).
+        snapshot = SimpleNamespace(content="RDV <@1> samedi", attachments=[text_file("notes.txt", "à faire")],
+                                   stickers=[])
+        forward = mock.Mock(clean_content="", attachments=[], stickers=[], message_snapshots=[snapshot])
+        forward.author.display_name = forward.author.name = "Alice"
+        self.bot.fetch_cited.return_value = forward
+        self.bot.clean_mentions = mock.AsyncMock(side_effect=lambda text, guild: text.replace("<@1>", "@Paulo"))
+        reply, _, texts = await ChatBot.read_reply(self.bot, mock.Mock(), want_images=True)
+        self.assertEqual(texts, [("notes.txt", "à faire")])
+        self.assertTrue(reply.startswith("en réponse au message transféré par Alice du 10/11/2026 17:00 : "
+                                         "« RDV @Paulo samedi » [fichier texte « notes.txt »"), reply)
 
     async def test_cited_photo_still_mentioned_next_to_the_file(self):
         # Lucas envoie sa propre photo en citant un message qui contient une photo et notes.txt : la photo citée

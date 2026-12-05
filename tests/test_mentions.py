@@ -31,6 +31,9 @@ def fake_bot() -> mock.Mock:
     bot.answer_mention = lambda mentions, late=None: ChatBot.answer_mention(bot, mentions, late)
     bot.mention_part = lambda message: ChatBot.mention_part(bot, message)
     bot.mention_context = lambda channel, ids, before=None: ChatBot.mention_context(bot, channel, ids, before)
+    bot.describe_quoted = ChatBot.describe_quoted
+    bot.forwarded_text = lambda message: ChatBot.forwarded_text(bot, message)
+    bot.clean_mentions = mock.AsyncMock(side_effect=lambda text, guild: text.replace("<@1>", "@Paulo"))
     bot.settings.context_message_limit = 20
     bot.settings.pdf_max_pages = 100
     bot.presence_note.return_value = None
@@ -123,6 +126,21 @@ class MentionTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(second, "03/11/2026 18:00, membre4 te mentionne et écrit : réveille-toi")
         bot.member_notes.assert_awaited_once_with([history[1], history[3]])
         bot.send_answer.assert_awaited_once_with(history[3], "Coucou", reply=False)
+
+    async def test_forward_in_context(self):
+        # Alice transfère un message, puis Bob demande à Rika ce qu'elle en pense : un transfert n'a ni texte ni
+        # fichier à lui, il était sauté et Rika ne voyait pas de quoi on lui parlait.
+        bot = fake_bot()
+        history = []
+        channel = fake_channel(history)
+        snapshot = mock.Mock(content="Sortie de <@1> le 12 mars", attachments=[mock.Mock(filename="affiche.png")],
+                             stickers=[])
+        forward = mock.Mock(id=1, clean_content="", attachments=[], stickers=[], message_snapshots=[snapshot])
+        forward.author.display_name = forward.author.name = "Alice"
+        history += [forward, fake_mention(2, "t'en penses quoi ?", channel)]
+        await ChatBot.answer_mention(bot, history[1:])
+        self.assertIn("Alice : [message transféré] « Sortie de @Paulo le 12 mars » [pièce jointe]",
+                      bot.claude.ask.await_args.args[1][0][0])
 
     async def test_grouped_answer_sees_previous_answer(self):
         # La réponse à la 1re mention est postée après les mentions regroupées : elle doit être dans le contexte.

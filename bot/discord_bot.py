@@ -835,6 +835,8 @@ class ChatBot(commands.Bot):
                         content = (content + " [pièce jointe]").strip()
                     if msg.stickers:
                         content = (content + " [sticker]").strip()
+                    if not content and msg.message_snapshots:
+                        content = await self.forwarded_text(msg)
                     if content:
                         lines.append(f"{author_name(msg.author)} : {content}")
             except discord.Forbidden:
@@ -1139,12 +1141,21 @@ class ChatBot(commands.Bot):
         if cited is None:
             return None, [], []
 
-        images = await self.attachments.quoted_images(cited.attachments, "cité") if want_images else []
-        texts, too_long = await self.attachments.quoted_text_files(cited.attachments, text_budget)
-        description = self.describe_quoted(cited.clean_content, images, cited.attachments, cited.stickers,
+        # Un message transféré n'a ni texte ni fichier à lui : ils sont dans la copie du message d'origine.
+        if cited.message_snapshots:
+            source = cited.message_snapshots[0]
+            content = await self.clean_mentions(source.content, cited.guild)  # mentions brutes (voir read_forward)
+        else:
+            source, content = cited, cited.clean_content
+        images = await self.attachments.quoted_images(source.attachments, "cité") if want_images else []
+        texts, too_long = await self.attachments.quoted_text_files(source.attachments, text_budget)
+        description = self.describe_quoted(content, images, source.attachments, source.stickers,
                                            [name for name, _ in texts], too_long)
 
-        who = "à ton message" if cited.author == self.user else f"au message de {author_name(cited.author)}"
+        if cited.author == self.user:
+            who = "à ton message"
+        else:
+            who = f"au message {'transféré par' if source is not cited else 'de'} {author_name(cited.author)}"
         return f"en réponse {who} du {self.timestamp(cited)} : {description or '(message vide)'}", images, texts
 
     async def read_forward(self, message: discord.Message) -> tuple[str | None, list[ImageData]]:
@@ -1164,6 +1175,14 @@ class ChatBot(commands.Bot):
         if not description:
             return None, []
         return f"du {self.timestamp(snapshot)} : {description}", images
+
+    async def forwarded_text(self, message: discord.Message) -> str:
+        """Message transféré décrit en une ligne, sans ses images, pour le contexte d'une mention (vide s'il n'a
+        rien de lisible) : un transfert n'a ni texte ni fichier à lui, ils sont dans sa copie du message d'origine."""
+        snapshot = message.message_snapshots[0]
+        content = await self.clean_mentions(snapshot.content, message.guild)
+        description = self.describe_quoted(content, [], snapshot.attachments, snapshot.stickers)
+        return f"[message transféré] {description}" if description else ""
 
     @staticmethod
     def describe_quoted(content: str, images: list[ImageData], attachments: list, stickers: list,
