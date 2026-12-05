@@ -12,8 +12,9 @@ from unittest import mock
 
 from bot.attachments import HeldFiles
 from bot.claude_client import ClaudeError
-from bot.discord_bot import SEND_ERROR, ChatBot, PendingMessage
+from bot.discord_bot import CUT_ERROR, SEND_ERROR, ChatBot, PendingMessage, Posted
 from bot.files import write_atomic
+from bot.history import UNSENT_MARKER
 
 CHANNEL_ID = 10
 
@@ -42,7 +43,7 @@ class WaitingTestCase(unittest.IsolatedAsyncioTestCase):
         bot.mention_context = mock.AsyncMock(return_value=[])
         bot.answer_mention = ChatBot.answer_mention.__get__(bot)
         bot.safe_reply = mock.AsyncMock()
-        bot.send_answer = mock.AsyncMock()
+        bot.send_answer = mock.AsyncMock(return_value=Posted([100]))
         bot.history.lock.return_value = asyncio.Lock()
         bot.history.get.return_value = []
         bot.history.add_exchange = mock.AsyncMock()
@@ -95,7 +96,7 @@ class MainChannelTest(WaitingTestCase):
     async def test_forgotten_only_after_sending(self):
         def check(*_args, **_kwargs):
             self.assertEqual(self.saved(), [[CHANNEL_ID, 1]])
-            return [100]
+            return Posted([100])
         self.bot.send_answer.side_effect = check
         await ChatBot.handle_main_channel(self.bot, self.message())
         self.bot.send_answer.assert_awaited_once()
@@ -103,7 +104,7 @@ class MainChannelTest(WaitingTestCase):
 
     async def test_unsent_answer_forgotten_and_author_warned(self):
         # Discord refuse tout l'envoi : Rika ne croit pas avoir répondu, et l'auteur sait qu'il doit renvoyer.
-        self.bot.send_answer.return_value = []
+        self.bot.send_answer.return_value = Posted([])
         await ChatBot.handle_main_channel(self.bot, self.message())
         self.bot.history.forget_exchange.assert_awaited_once_with(CHANNEL_ID,
                                                                   self.bot.history.add_exchange.return_value)
@@ -111,11 +112,28 @@ class MainChannelTest(WaitingTestCase):
         self.bot.safe_reply.assert_awaited_once_with(mock.ANY, SEND_ERROR)
         self.assertEqual(self.saved(), [])
 
+    async def test_cut_answer_remembered_as_seen_and_author_warned(self):
+        # Discord laisse partir le début puis refuse la suite : Rika ne garde que ce que le salon a vu, et sait que la
+        # fin manque ; l'auteur sait qu'il peut la redemander.
+        self.bot.send_answer.return_value = Posted([100], "Le début")
+        await ChatBot.handle_main_channel(self.bot, self.message())
+        self.bot.history.set_reply_ids.assert_awaited_once_with(self.bot.history.add_exchange.return_value, [100],
+                                                                f"Le début {UNSENT_MARKER}")
+        self.bot.history.forget_exchange.assert_not_awaited()
+        self.bot.safe_reply.assert_awaited_once_with(mock.ANY, CUT_ERROR)
+        self.assertEqual(self.saved(), [])
+
+    async def test_complete_answer_kept_as_written(self):
+        await ChatBot.handle_main_channel(self.bot, self.message())
+        self.bot.history.set_reply_ids.assert_awaited_once_with(self.bot.history.add_exchange.return_value, [100],
+                                                                None)
+        self.bot.safe_reply.assert_not_awaited()
+
     async def test_unsent_answer_forgotten_even_when_warning_fails(self):
         # Discord injoignable : ni la réponse ni l'avertissement ne partent. Le bot ne redémarre pas pour autant :
         # gardé, le message ne serait repris qu'au prochain démarrage, parfois des jours plus tard, alors que son
         # auteur l'a sans doute déjà renvoyé.
-        self.bot.send_answer.return_value = []
+        self.bot.send_answer.return_value = Posted([])
         self.bot.safe_reply.return_value = None
         await ChatBot.handle_main_channel(self.bot, self.message())
         self.assertEqual(self.saved(), [])
@@ -216,20 +234,20 @@ class MentionTest(WaitingTestCase):
     async def test_kept_during_the_call_then_forgotten(self):
         def check(*_args, **_kwargs):
             self.assertEqual(self.saved(), [[CHANNEL_ID, 1]])
-            return [100]
+            return Posted([100])
         self.bot.send_answer.side_effect = check
         await ChatBot.handle_mention(self.bot, self.mention())
         self.bot.send_answer.assert_awaited_once()
         self.assertEqual(self.saved(), [])
 
     async def test_unsent_answer_author_warned(self):
-        self.bot.send_answer.return_value = []
+        self.bot.send_answer.return_value = Posted([])
         await ChatBot.handle_mention(self.bot, self.mention())
         self.bot.safe_reply.assert_awaited_once_with(mock.ANY, SEND_ERROR)
         self.assertEqual(self.saved(), [])
 
     async def test_unsent_answer_forgotten_even_when_warning_fails(self):
-        self.bot.send_answer.return_value = []
+        self.bot.send_answer.return_value = Posted([])
         self.bot.safe_reply.return_value = None
         await ChatBot.handle_mention(self.bot, self.mention())
         self.assertEqual(self.saved(), [])
@@ -262,6 +280,20 @@ class DepartureTest(WaitingTestCase):
             await ChatBot.announce_departure(self.bot, before, after)
         self.bot.history.forget_exchange.assert_awaited_once_with(CHANNEL_ID,
                                                                   self.bot.history.add_exchange.return_value)
+
+    async def test_cut_departure_remembered_as_seen(self):
+        before, after = mock.Mock(available=True), mock.Mock(available=False)
+        self.bot.presence.status = after
+        self.bot.presence.departure_note.return_value = "Tu t'en vas."
+        self.bot._last_main_message = datetime.now(timezone.utc)
+        self.bot.get_channel.return_value = self.channel
+        self.channel.send = mock.AsyncMock(side_effect=[mock.Mock(id=5), OSError("réseau coupé")])
+        with self.assertLogs("chatbot.discord", "ERROR"), mock.patch("bot.code_files.split_message",
+                                                                    lambda text: ["Je file", "à plus"]):
+            await ChatBot.announce_departure(self.bot, before, after)
+        self.bot.history.set_reply_ids.assert_awaited_once_with(self.bot.history.add_exchange.return_value, [5],
+                                                                f"Je file {UNSENT_MARKER}")
+        self.bot.history.forget_exchange.assert_not_awaited()
 
 
 class SafeWritingTest(WaitingTestCase):

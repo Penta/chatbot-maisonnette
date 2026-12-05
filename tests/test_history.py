@@ -8,7 +8,8 @@ from pathlib import Path
 from unittest import mock
 
 from bot.history import (DELETED_MARKER, DELETED_REPLY, EDITED_MARKER, FILE_VERSION, IMAGE_MARKER,
-                         OWN_DELETED_MARKER, WEB_MARKER, ConversationHistory, images_marker, render_line)
+                         OWN_DELETED_MARKER, UNSENT_MARKER, WEB_MARKER, ConversationHistory, images_marker,
+                         render_line)
 
 CHANNEL = 123
 DATE = "lundi 2 novembre 2026 à 14:05"
@@ -327,6 +328,13 @@ class OwnReplyDeletedTest(HistoryTestCase):
 
     def replies(self) -> list[str]:
         return [m["content"] for m in self.history.get(CHANNEL) if m["role"] == "assistant"]
+
+    async def test_cut_reply_keeps_what_was_seen(self):
+        # Envoi arrêté après le 1er message : la réponse mémorisée devient ce que le salon a vu, même après un
+        # redémarrage.
+        reply = await self.history.add_exchange(CHANNEL, [line(3, "Raconte")], "Il était une fois\nLa fin")
+        await self.history.set_reply_ids(reply, [30], f"Il était une fois {UNSENT_MARKER}")
+        self.assertEqual(self.load().get(CHANNEL)[-1]["content"], f"Il était une fois {UNSENT_MARKER}")
 
     async def test_reply_forgotten(self):
         self.assertTrue(await self.history.delete(CHANNEL, {10}))

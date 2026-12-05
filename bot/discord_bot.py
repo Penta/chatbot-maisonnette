@@ -28,7 +28,7 @@ from .emojis import discord_emojis, emoji_names, short_emojis, usable_emojis
 from .errors import DISCORD_FAILURES
 from .files import write_atomic
 from .gifs import EMBED_WAIT, gif_embed, looks_like_gif_link
-from .history import ConversationHistory, render_line
+from .history import UNSENT_MARKER, ConversationHistory, render_line
 from .images import ImageError
 from .media import ImageData, fit_in_request
 from .members import MemberRegistry, with_username
@@ -62,14 +62,58 @@ BOT_STREAK_RESET = timedelta(minutes=10)
 UNEXPECTED_ERROR = "Désolé, une erreur inattendue est survenue."
 # Discord n'a laissé partir aucun morceau de la réponse (panne, réseau coupé, permission retirée…).
 SEND_ERROR = "Je n'ai pas réussi à envoyer ma réponse, renvoie ton message dans un instant."
+# Discord a laissé partir le début de la réponse, puis plus rien.
+CUT_ERROR = "Je n'ai pas réussi à envoyer la fin de ma réponse, redemande-la-moi si besoin."
 # Messages supprimés retenus (voir forget_deleted) : bien plus que ceux qui peuvent attendre une réponse en même temps.
 DELETED_KEPT = 1000
 
 
+@dataclass
+class Posted:
+    """Réponse envoyée sur Discord (voir post)."""
+    ids: list[int]  # messages Discord partis, dans l'ordre (vide : rien n'est parti)
+    cut: str | None = None  # envoi arrêté en route, après au moins un message : leur texte, au format de la mémoire
+
+    @property
+    def cut_memory(self) -> str | None:
+        """Texte à garder en mémoire à la place de la réponse quand son envoi s'est arrêté en route : ce que le salon
+        a vu, suivi de UNSENT_MARKER. None si tout est parti (ou rien)."""
+        return None if self.cut is None else f"{self.cut} {UNSENT_MARKER}".strip()
+
+
+async def post(channel: discord.abc.Messageable, guild: discord.Guild | None, answer: str, what: str,
+               reference: discord.MessageReference | None = None, **options) -> Posted:
+    """Envoie une réponse de Claude dans le salon, en plusieurs messages si besoin, et s'arrête au premier refus de
+    Discord. Les emojis passent par leur nom : un code écrit avec un mauvais identifiant est ainsi corrigé. Les longs
+    blocs de code partent en fichier joint, avec le dernier message (voir code_files.py).
+    reference : message auquel répond le premier morceau ; options : autres paramètres de chaque channel.send ;
+    what : ce qui est envoyé, pour le journal (« de la réponse »)."""
+    prepared = prepare(answer)
+    messages = outgoing(discord_emojis(short_emojis(prepared.text), guild), prepared.files)
+    ids: list[int] = []
+    shown: list[str] = []
+    for i, (chunk, extra) in enumerate(messages):
+        if reference is not None and i == 0:
+            extra = {**extra, "reference": reference}
+        try:
+            ids.append((await channel.send(chunk, **options, **extra)).id)
+        except DISCORD_FAILURES as exc:
+            logger.error("Envoi %s impossible : %s", what, exc)
+            break
+        if chunk:
+            shown.append(chunk)
+    if not ids or len(ids) == len(messages):
+        return Posted(ids)
+    # Le salon n'a vu que le début : la mémoire ne garde que lui, sinon le bot croirait avoir dit la suite.
+    logger.warning("Envoi %s arrêté après %s message(s) sur %s : seul le début est gardé en mémoire.",
+                   what, len(ids), len(messages))
+    return Posted(ids, short_emojis("\n".join(shown)))
+
+
 async def warn_authors(reply: Callable[[discord.Message, str], Awaitable[None]],
                        messages: list[discord.Message], text: str) -> None:
-    """Un appel à Claude ou l'envoi de la réponse a échoué : ces messages n'auront pas de réponse. Chaque auteur est
-    prévenu, une seule fois, sur son dernier message du lot : il sait qu'il doit le renvoyer.
+    """Un appel à Claude ou l'envoi de la réponse a échoué : ces messages n'auront pas de réponse, ou seulement son
+    début. Chaque auteur est prévenu, une seule fois, sur son dernier message du lot : il sait qu'il doit le renvoyer.
     Les messages sortent quand même du fichier d'attente, même si Discord refuse l'avertissement : seul un
     redémarrage les reprendrait, parfois des jours plus tard, alors que leurs auteurs les ont déjà renvoyés."""
     for message in {m.author.id: m for m in messages}.values():
@@ -658,9 +702,11 @@ class ChatBot(commands.Bot):
                     # Les longs blocs de code, envoyés en fichier joint, n'y sont que résumés (voir code_files.py).
                     memory = short_emojis(prepare(answer.text).memory)
                     reply = await self.history.add_exchange(channel.id, lines, memory, answer.web_used)
-                if sent := await self.send_answer(kept[-1], answer.text, reply=split):
+                if (posted := await self.send_answer(kept[-1], answer.text, reply=split)).ids:
                     # Identifiants notés pour retrouver la réponse si elle est supprimée du salon (voir forget_deleted).
-                    await self.history.set_reply_ids(reply, sent)
+                    await self.history.set_reply_ids(reply, posted.ids, posted.cut_memory)
+                    if posted.cut is not None:
+                        await warn_authors(self.safe_reply, kept, CUT_ERROR)
                 else:
                     await self.history.forget_exchange(channel.id, reply)
                     await warn_authors(self.safe_reply, kept, SEND_ERROR)
@@ -764,11 +810,15 @@ class ChatBot(commands.Bot):
                 continue
             last = kept[-1]
             # En retard ou découpée, la réponse cite la dernière mention : on sait à quoi elle répond.
-            if not await self.send_answer(last, answer.text, reply=late is not None or split):
+            posted = await self.send_answer(last, answer.text, reply=late is not None or split)
+            if not posted.ids:
                 await warn_authors(self.safe_reply, kept, SEND_ERROR)
-            elif late:
+                continue
+            if posted.cut is not None:
+                await warn_authors(self.safe_reply, kept, CUT_ERROR)
+            if late:
                 me = last.guild.me if last.guild else self.user
-                sent.append(f"{author_name(me)} : {short_emojis(prepare(answer.text).memory)}")
+                sent.append(f"{author_name(me)} : {posted.cut_memory or short_emojis(prepare(answer.text).memory)}")
 
     async def mention_context(self, channel: discord.abc.Messageable, mention_ids: set[int],
                               before: discord.Message | None) -> list[str]:
@@ -895,16 +945,9 @@ class ChatBot(commands.Bot):
             reply = await self.history.add_exchange(channel.id, lines, short_emojis(prepare(answer.text).memory),
                                                     answer.web_used)
         logger.info("Conversation en cours dans #%s : le salon est prévenu de l'absence.", channel)
-        prepared = prepare(answer.text)
-        sent: list[int] = []
-        for chunk, extra in outgoing(discord_emojis(short_emojis(prepared.text), channel.guild), prepared.files):
-            try:
-                sent.append((await channel.send(chunk, **extra)).id)
-            except DISCORD_FAILURES as exc:
-                logger.error("Envoi du message d'absence impossible : %s", exc)
-                break
-        if sent:
-            await self.history.set_reply_ids(reply, sent)
+        posted = await post(channel, channel.guild, answer.text, "du message d'absence")
+        if posted.ids:
+            await self.history.set_reply_ids(reply, posted.ids, posted.cut_memory)
         else:  # personne ne l'a vu : le bot ne doit pas croire avoir prévenu le salon
             await self.history.forget_exchange(channel.id, reply)
 
@@ -956,20 +999,13 @@ class ChatBot(commands.Bot):
                 logger.info("Fin de « %s » : un membre vient d'écrire dans #%s, message spontané abandonné.",
                             before.title, channel)
                 return
-            sent: list[int] = []
-            prepared = prepare(answer.text)
-            for chunk, extra in outgoing(discord_emojis(short_emojis(prepared.text), channel.guild), prepared.files):
-                try:
-                    sent.append((await channel.send(chunk, **extra)).id)
-                except DISCORD_FAILURES as exc:
-                    logger.error("Envoi du message spontané impossible : %s", exc)
-                    break
-            if not sent:
+            posted = await post(channel, channel.guild, answer.text, "du message spontané")
+            if not posted.ids:
                 return
-            self.spontaneous.record(sent[-1], discord.utils.utcnow())
+            self.spontaneous.record(posted.ids[-1], discord.utils.utcnow())
             lines = [{"content": text} for text, _ in parts]
-            await self.history.add_exchange(channel.id, lines, short_emojis(prepared.memory), answer.web_used,
-                                            reply_ids=sent)
+            memory = posted.cut_memory or short_emojis(prepare(answer.text).memory)
+            await self.history.add_exchange(channel.id, lines, memory, answer.web_used, reply_ids=posted.ids)
         logger.info("Fin de « %s » : message spontané dans #%s.", before.title, channel)
 
     def remember_waiting(self, message: discord.Message) -> None:
@@ -1224,25 +1260,13 @@ class ChatBot(commands.Bot):
     def timestamp(self, message: discord.Message | discord.MessageSnapshot) -> str:
         return message.created_at.astimezone(self.settings.timezone).strftime(DATE_FORMAT)
 
-    async def send_answer(self, message: discord.Message, answer: str, reply: bool = False) -> list[int]:
-        """Envoie la réponse et renvoie les identifiants des messages Discord envoyés."""
+    async def send_answer(self, message: discord.Message, answer: str, reply: bool = False) -> Posted:
+        """Envoie la réponse à ce message (voir post)."""
         # Comme un humain : la réponse est postée à la suite dans le salon, sans « Répondre »
         # (sauf reply=True : le premier morceau répond alors au message).
-        # Les emojis passent par leur nom : un code écrit avec un mauvais identifiant est ainsi corrigé.
-        # Les longs blocs de code partent en fichier joint (voir code_files.py).
-        prepared = prepare(answer)
-        text = discord_emojis(short_emojis(prepared.text), message.guild)
-        sent: list[int] = []
-        for i, (chunk, extra) in enumerate(outgoing(text, prepared.files)):
-            # fail_if_not_exists=False : si le message a été supprimé entre-temps, envoi normal.
-            reference = message.to_reference(fail_if_not_exists=False) if reply and i == 0 else None
-            try:
-                sent.append((await message.channel.send(chunk, reference=reference, mention_author=False,
-                                                        **extra)).id)
-            except DISCORD_FAILURES as exc:
-                logger.error("Envoi de la réponse impossible : %s", exc)
-                break
-        return sent
+        # fail_if_not_exists=False : si le message a été supprimé entre-temps, envoi normal.
+        reference = message.to_reference(fail_if_not_exists=False) if reply else None
+        return await post(message.channel, message.guild, answer, "de la réponse", reference, mention_author=False)
 
     async def safe_reply(self, message: discord.Message, text: str) -> None:
         """Prévient l'auteur d'un message en y répondant ; si Discord refuse, à la suite dans le salon. Sauf si le

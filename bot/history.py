@@ -35,6 +35,8 @@ DELETED_REPLY = "en réponse à un message supprimé depuis"
 OWN_DELETED_MARKER = "[ton message supprimé du salon]"
 # Suit le texte d'un message que le bot a modifié lui-même, après l'avoir envoyé.
 OWN_EDITED_MARKER = "[tu as modifié ce message après l'avoir envoyé]"
+# Suit le début d'une réponse dont l'envoi sur Discord s'est arrêté en route : la fin n'est pas gardée en mémoire.
+UNSENT_MARKER = "[ta réponse a été coupée ici : la fin n'a pas pu être envoyée sur Discord, personne ne l'a lue]"
 # Caractères ajoutés de chaque côté d'un passage modifié, au plus, pour le retrouver sans ambiguïté en mémoire.
 MAX_EDIT_MARGIN = 40
 # Ce qu'un message supprimé perd dans la mémoire : seuls son identifiant, sa date et son auteur restent.
@@ -180,11 +182,14 @@ class ConversationHistory:
         await self._save()
         return reply
 
-    async def set_reply_ids(self, reply: dict, reply_ids: list[int]) -> None:
+    async def set_reply_ids(self, reply: dict, reply_ids: list[int], content: str | None = None) -> None:
         """Note les identifiants des messages Discord d'une réponse envoyée après avoir été mémorisée : sa
-        suppression du salon pourra être retrouvée (voir delete)."""
+        suppression du salon pourra être retrouvée (voir delete).
+        content : nouveau texte de la réponse, quand son envoi s'est arrêté en route (voir UNSENT_MARKER)."""
         if reply_ids:
             reply["ids"] = list(reply_ids)
+            if content is not None:
+                reply["content"] = content
             await self._save()
 
     async def forget_exchange(self, channel_id: int | str, reply: dict) -> None:

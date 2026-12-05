@@ -11,7 +11,7 @@ from unittest import mock
 import anthropic
 
 from bot.claude_client import LIMIT_NOTE, ClaudeClient, ClaudeError
-from bot.discord_bot import ChatBot, PendingMessage
+from bot.discord_bot import ChatBot, PendingMessage, Posted
 from bot.media import PDF_MEDIA_TYPE, ImageData, base64_size, fit_in_request
 from bot.memory import MEMORY_TOOL, ToolResult
 
@@ -30,7 +30,7 @@ def fake_bot() -> mock.Mock:
     bot.presence_note.return_value = None
     bot.member_notes = mock.AsyncMock(return_value="")
     bot.claude.ask = mock.AsyncMock(return_value=mock.Mock(text="Réponse", web_used=False))
-    bot.send_answer = mock.AsyncMock()
+    bot.send_answer = mock.AsyncMock(return_value=Posted([100]))
     bot.safe_reply = mock.AsyncMock()
     return bot
 

@@ -13,6 +13,7 @@ import discord
 from discord.utils import time_snowflake
 
 from bot.discord_bot import ChatBot
+from bot.history import UNSENT_MARKER
 from bot.presence import Kind, Status
 from bot.presence_sources import Track
 from bot.spontaneous import SpontaneousLog, finished_activity, is_silence, occasion_note
@@ -178,6 +179,14 @@ class SpeakUpTest(unittest.IsolatedAsyncioTestCase):
         self.bot.spontaneous.per_day = 5
         await self.speak_up()
         self.assertEqual(self.channel.send.await_count, 1)
+
+    async def test_cut_message_remembered_as_seen(self):
+        self.channel.send = mock.AsyncMock(side_effect=[mock.Mock(id=message_id(NOW)), OSError("réseau coupé")])
+        with self.assertLogs("chatbot.discord", "ERROR"), mock.patch("bot.code_files.split_message",
+                                                                    lambda text: ["L'épisode 4", "quelle claque"]):
+            await self.speak_up()
+        self.assertEqual(self.bot.history.add_exchange.await_args.args[2], f"L'épisode 4 {UNSENT_MARKER}")
+        self.assertEqual(self.bot.history.add_exchange.await_args.kwargs["reply_ids"], [message_id(NOW)])
 
     async def test_messages_of_bots_are_not_an_answer(self):
         # À 14 h, Rika parle seule de son anime. À 15 h, elle redémarre et poste « En ligne » ; un autre bot écrit

@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from unittest import mock
 
 from bot.attachments import HeldFiles
-from bot.discord_bot import DELETED_KEPT, UNEXPECTED_ERROR, ChatBot, PendingMessage
+from bot.discord_bot import DELETED_KEPT, UNEXPECTED_ERROR, ChatBot, PendingMessage, Posted
 
 CHANNEL_ID = 10
 
@@ -30,7 +30,7 @@ class MessageOrderTest(unittest.IsolatedAsyncioTestCase):
         bot._last_main_message = None
         bot.available.return_value = True
         bot.safe_reply = mock.AsyncMock()
-        bot.send_answer = mock.AsyncMock()
+        bot.send_answer = mock.AsyncMock(return_value=Posted([100]))
         bot.answer_main_channel = lambda channel, late=None: ChatBot.answer_main_channel(bot, channel, late)
         bot.history.lock.return_value = asyncio.Lock()
         bot.history.get.return_value = []

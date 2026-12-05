@@ -231,7 +231,7 @@ class ChatBotWiringTest(unittest.IsolatedAsyncioTestCase):
         channel = mock.Mock()
         channel.send = mock.AsyncMock(side_effect=[mock.Mock(id=20), mock.Mock(id=21)])
         message = mock.Mock(channel=channel, guild=None)
-        self.assertEqual(await ChatBot.send_answer(mock.Mock(), message, "a" * 2500), [20, 21])
+        self.assertEqual((await ChatBot.send_answer(mock.Mock(), message, "a" * 2500)).ids, [20, 21])
 
 
 class ClaudeToolTest(unittest.IsolatedAsyncioTestCase):

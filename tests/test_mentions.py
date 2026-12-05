@@ -11,7 +11,7 @@ import discord
 
 from bot.attachments import HeldFiles
 from bot.claude_client import ClaudeError
-from bot.discord_bot import UNEXPECTED_ERROR, ChatBot
+from bot.discord_bot import CUT_ERROR, UNEXPECTED_ERROR, ChatBot, Posted
 from bot.discord_bot import typing as real_typing  # la classe de tests remplace bot.discord_bot.typing
 from bot.media import PDF_MEDIA_TYPE, ImageData
 
@@ -39,7 +39,7 @@ def fake_bot() -> mock.Mock:
     bot.read_gif = mock.AsyncMock(return_value=None)  # pas de GIF du sélecteur de Discord
     bot.member_notes = mock.AsyncMock(return_value="")
     bot.claude.ask = mock.AsyncMock(return_value=mock.Mock(text="Coucou"))
-    bot.send_answer = mock.AsyncMock()
+    bot.send_answer = mock.AsyncMock(return_value=Posted([100]))
     bot.safe_reply = mock.AsyncMock()
     return bot
 
@@ -249,7 +249,7 @@ class MentionTest(unittest.IsolatedAsyncioTestCase):
             answer = mock.Mock(id=len(history) + 1, clean_content=text, attachments=[], stickers=[])
             answer.author.display_name = answer.author.name = "Rika"
             history.append(answer)
-            return [answer.id]
+            return Posted([answer.id])
         bot.send_answer = mock.AsyncMock(side_effect=post)
         await ChatBot.answer_mention(bot, history[1:3])
 
@@ -286,7 +286,7 @@ class MentionTest(unittest.IsolatedAsyncioTestCase):
             answer = mock.Mock(id=len(history) + 1, clean_content=text, attachments=[], stickers=[])
             answer.author.display_name = answer.author.name = "Rika"
             history.append(answer)
-            return [answer.id]
+            return Posted([answer.id])
         bot.send_answer = mock.AsyncMock(side_effect=post)
         return bot, history[:2]
 
@@ -354,6 +354,14 @@ class MentionTest(unittest.IsolatedAsyncioTestCase):
         await ChatBot.answer_mention(bot, [fake_mention(1, "salut", channel)])
         bot.send_answer.assert_not_awaited()
 
+    async def test_cut_answer_author_warned(self):
+        # Seul le début de la réponse est parti : l'auteur sait qu'il peut redemander la fin.
+        bot = fake_bot()
+        mention = fake_mention(1, "raconte", fake_channel([]))
+        bot.send_answer.return_value = Posted([100], "Il était une fois")
+        await ChatBot.answer_mention(bot, [mention])
+        bot.safe_reply.assert_awaited_once_with(mention, CUT_ERROR)
+
 
 NETWORK_ERRORS = (aiohttp.ClientConnectionError("réseau coupé"), TimeoutError("délai dépassé"), OSError("réseau coupé"))
 
@@ -371,6 +379,23 @@ class SendFailureTest(unittest.IsolatedAsyncioTestCase):
                                                                             lambda text: ["un", "deux"]):
                     await ChatBot.send_answer(mock.Mock(), message, "réponse")
                 channel.send.assert_awaited_once()
+
+    async def test_cut_answer_gives_what_was_sent(self):
+        # Le 1er morceau part, pas le 2e : seul « un » a été vu, c'est lui que la mémoire doit garder.
+        channel = mock.Mock(send=mock.AsyncMock(side_effect=[mock.Mock(id=20), OSError("réseau coupé")]))
+        message = mock.Mock(channel=channel)
+        with self.assertLogs("chatbot.discord", "WARNING"), mock.patch("bot.code_files.split_message",
+                                                                        lambda text: ["un :sob:", "deux"]):
+            posted = await ChatBot.send_answer(mock.Mock(), message, "réponse")
+        self.assertEqual(posted.ids, [20])
+        self.assertEqual(posted.cut, "un :sob:")
+
+    async def test_complete_answer_not_cut(self):
+        channel = mock.Mock(send=mock.AsyncMock(side_effect=[mock.Mock(id=20), mock.Mock(id=21)]))
+        with mock.patch("bot.code_files.split_message", lambda text: ["un", "deux"]):
+            posted = await ChatBot.send_answer(mock.Mock(), mock.Mock(channel=channel), "réponse")
+        self.assertEqual(posted, Posted([20, 21]))
+        self.assertIsNone(posted.cut_memory)
 
     async def test_warning_falls_back_on_channel(self):
         for error in NETWORK_ERRORS:

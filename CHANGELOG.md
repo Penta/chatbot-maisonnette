@@ -16,7 +16,7 @@ Les versions les plus récentes sont en haut. Chaque entrée commence par un ré
 
 - **Le coût estimé dans le journal est juste avec Sonnet 5.5** : la relecture du cache y était comptée deux fois trop cher.
 - **Quand Claude refuse de répondre, Rika le dit**, au lieu d'envoyer une phrase coupée en plein milieu ou de prétendre n'avoir rien trouvé à dire.
-- **Quand Discord refuse d'envoyer une réponse, son auteur est prévenu, et Rika ne croit plus l'avoir dite.**
+- **Quand Discord refuse d'envoyer une réponse, ou seulement sa fin, son auteur est prévenu, et Rika ne croit plus avoir dit ce que personne n'a lu.**
 
 ---
 

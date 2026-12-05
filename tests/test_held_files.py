@@ -9,7 +9,7 @@ from unittest import mock
 
 from bot.attachments import FILES_QUEUE_FULL, HELD_FILES_MAX_BYTES, HeldFiles, readable_size
 from bot.claude_client import ClaudeError
-from bot.discord_bot import ChatBot, PendingMessage
+from bot.discord_bot import ChatBot, PendingMessage, Posted
 from bot.media import PDF_MEDIA_TYPE, ImageData
 
 CHANNEL_ID = 10
@@ -53,7 +53,7 @@ def fake_bot() -> mock.Mock:
     bot.presence_note.return_value = None
     bot.member_notes = mock.AsyncMock(return_value="")
     bot.claude.ask = mock.AsyncMock(return_value=mock.Mock(text="Réponse", web_used=False))
-    bot.send_answer = mock.AsyncMock()
+    bot.send_answer = mock.AsyncMock(return_value=Posted([100]))
     return bot
 
 
