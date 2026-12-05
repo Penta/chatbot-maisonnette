@@ -98,7 +98,7 @@ class UsableEmojisTest(unittest.TestCase):
 
 class ModelsTest(unittest.TestCase):
     def test_is_known(self):
-        for model in ("claude-sonnet-5-5", "claude-haiku-5-5", "claude-opus-5-5"):
+        for model in ("claude-sonnet-5-5", "claude-haiku-5-5", "claude-opus-5-5", "claude-fable-5-2"):
             with self.subTest(model):
                 self.assertTrue(is_known(model))
         for model in ("claude-sonnet-5-6", "claude-sonet-5-5", "gpt-4", ""):
@@ -109,6 +109,7 @@ class ModelsTest(unittest.TestCase):
         names = {
             "claude-sonnet-5-5": "Sonnet 5.5",
             "claude-opus-5-5": "Opus 5.5",
+            "claude-fable-5-2": "Fable 5.2",
             "claude-sonnet-4-5-20250929": "Sonnet 4.5",
             "claude-opus-5": "Opus 5",
             "claude-opus-4-20250514": "Opus 4",
@@ -127,6 +128,7 @@ class ModelsTest(unittest.TestCase):
     def test_thinking_off(self):
         self.assertEqual(thinking_off("claude-sonnet-5-5"), {"type": "between_tools"})
         self.assertIsNone(thinking_off("claude-opus-5-5"))
+        self.assertIsNone(thinking_off("claude-fable-5-2"))  # « disabled » y est refusé : aucun message ne passerait
         self.assertEqual(thinking_off("claude-haiku-5-5"), {"type": "disabled"})
         self.assertEqual(thinking_off("claude-opus-4-8"), {"type": "disabled"})  # modèle plus ancien
         self.assertEqual(thinking_off("modele-inconnu"), {"type": "disabled"})

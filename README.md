@@ -105,9 +105,9 @@ Tous les réglages se trouvent dans le `.env`, et chacun est expliqué dans `.en
 
 | Réglage | Rôle | Valeur proposée |
 | --- | --- | --- |
-| `CLAUDE_MODEL` | Modèle utilisé : `claude-sonnet-5-5` (recommandé), `claude-haiku-5-5` (bien moins cher) ou `claude-opus-5-5` (plus capable, plus cher) | `claude-sonnet-5-5` |
+| `CLAUDE_MODEL` | Modèle utilisé : `claude-sonnet-5-5` (recommandé), `claude-haiku-5-5` (bien moins cher), `claude-opus-5-5` (plus capable, plus cher) ou `claude-fable-5-2` (le plus capable, environ 4 fois plus cher que Sonnet) | `claude-sonnet-5-5` |
 | `THINKING` | Réflexion avant de répondre : `on` (plus réfléchi, plus lent et plus cher) ou `off` (vide = `off`) | `on` |
-| `EFFORT` | Niveau d'effort : `low`, `medium`, `high`, `xhigh` ou `max` (`xhigh` et `max` nécessitent `THINKING=on`, sauf sur `claude-opus-5-5`) ; vide = valeur du modèle | `medium` |
+| `EFFORT` | Niveau d'effort : `low`, `medium`, `high`, `xhigh` ou `max` (`xhigh` et `max` nécessitent `THINKING=on`, sauf sur `claude-opus-5-5` et `claude-fable-5-2`, qui réfléchissent toujours) ; vide = valeur du modèle | `medium` |
 | `MAX_TOKENS` | Longueur maximale d'une réponse (réflexion et notes de mémoire comprises), en tokens ; ne coûte que si elle est atteinte. Avec la mémoire, de quoi réécrire un fichier plein après la réflexion (voir `.env.exemple`) : le bot refuse de démarrer sous le minimum, et prévient dans le message « En ligne » si la réflexion risque de ne pas tenir | `6000` |
 | `MAX_HISTORY_LENGTH` | Messages gardés en mémoire dans le salon dédié (jusqu'à 3 fois plus pendant une conversation suivie, avant d'y revenir d'un coup ou après 5 minutes de silence, ce qui garde la mémoire en cache) | `10` |
 | `CONTEXT_MESSAGE_LIMIT` | Messages lus autour d'une mention (100 au plus) | `20` |
@@ -154,13 +154,13 @@ Pour une personnalité personnelle, monte le fichier dans le conteneur et indiqu
 
 Chaque message envoyé à Claude est facturé selon le nombre de tokens lus (personnalité, mémoire, message) et écrits (la réponse). Pour limiter la facture :
 
-- la personnalité et la mémoire sont mises en cache : relues dans les 5 minutes, elles coûtent 5 % du prix normal sur Sonnet 5.5 et Opus 5.5, 10 % sur Haiku 5.5 ;
+- la personnalité et la mémoire sont mises en cache : relues dans les 5 minutes, elles coûtent 5 % du prix normal sur Sonnet 5.5 et Opus 5.5, 2,5 % sur Fable 5.2, 10 % sur Haiku 5.5 ;
 - les images, PDF et fichiers ne sont payés qu'une fois, au message qui les contient ;
 - `claude-haiku-5-5` coûte environ 20 fois moins cher que `claude-sonnet-5-5` ; `THINKING=off` et un `EFFORT` bas réduisent aussi les réponses ;
 - chaque page de PDF coûte souvent plusieurs milliers de tokens, et chaque recherche web est payante en plus ;
 - avec `MEMORY=on`, les fiches jointes (5 au plus par message) sont relues à chaque message, hors cache : environ 850 tokens par fiche pleine de 3000 caractères. Le prompt ne liste que les membres qui ont une fiche, mais chaque nouvelle fiche, changement de pseudo ou note dans le fichier général fait réécrire la conversation en cache au message suivant. Chaque note demande en plus un court appel, la conversation étant alors relue en cache.
 
-Le fichier `bot.log` (`LOG_FILE`) garde l'activité du bot, avec pour chaque appel les tokens utilisés et le coût estimé en dollars. `LOG_LEVEL=DEBUG` le rend plus détaillé pour enquêter sur un problème. En conteneur, `LOG_FILE=off` n'écrit que sur la console, déjà collectée par Docker ou OpenShift. Au démarrage, le journal rappelle les réglages effectifs : modèle, `MAX_TOKENS`, `API_TIMEOUT`, et chemins complets des fichiers. Les tarifs de Sonnet, Haiku et Opus 5.5 sont connus du bot ; pour un autre modèle, renseigne `PRICE_INPUT_PER_MTOK` et `PRICE_OUTPUT_PER_MTOK`.
+Le fichier `bot.log` (`LOG_FILE`) garde l'activité du bot, avec pour chaque appel les tokens utilisés et le coût estimé en dollars. `LOG_LEVEL=DEBUG` le rend plus détaillé pour enquêter sur un problème. En conteneur, `LOG_FILE=off` n'écrit que sur la console, déjà collectée par Docker ou OpenShift. Au démarrage, le journal rappelle les réglages effectifs : modèle, `MAX_TOKENS`, `API_TIMEOUT`, et chemins complets des fichiers. Les tarifs de Sonnet, Haiku et Opus 5.5 et de Fable 5.2 sont connus du bot ; pour un autre modèle, renseigne `PRICE_INPUT_PER_MTOK` et `PRICE_OUTPUT_PER_MTOK`.
 
 ## Fichiers créés par le bot
 

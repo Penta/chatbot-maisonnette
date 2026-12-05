@@ -8,6 +8,10 @@ Les versions les plus récentes sont en haut. Chaque entrée commence par un ré
 
 ## Version 5.19
 
+### Changements
+
+- **Rika peut utiliser Fable 5.2**, le modèle le plus capable d'Anthropic, avec son coût estimé dans le journal. Pour l'activer : `CLAUDE_MODEL=claude-fable-5-2`.
+
 ### Corrections
 
 - **Le coût estimé dans le journal est juste avec Sonnet 5.5** : la relecture du cache y était comptée deux fois trop cher.
