@@ -12,7 +12,7 @@ from unittest import mock
 
 from bot.attachments import HeldFiles
 from bot.claude_client import ClaudeError
-from bot.discord_bot import ChatBot, PendingMessage
+from bot.discord_bot import SEND_ERROR, ChatBot, PendingMessage
 from bot.files import write_atomic
 
 CHANNEL_ID = 10
@@ -47,6 +47,7 @@ class WaitingTestCase(unittest.IsolatedAsyncioTestCase):
         bot.history.get.return_value = []
         bot.history.add_exchange = mock.AsyncMock()
         bot.history.set_reply_ids = mock.AsyncMock()
+        bot.history.forget_exchange = mock.AsyncMock()
         bot.presence_note.return_value = None
         bot.member_notes = mock.AsyncMock(return_value="")
         bot.claude.ask = mock.AsyncMock(return_value=mock.Mock(text="Réponse", web_used=False))
@@ -94,10 +95,28 @@ class MainChannelTest(WaitingTestCase):
     async def test_forgotten_only_after_sending(self):
         def check(*_args, **_kwargs):
             self.assertEqual(self.saved(), [[CHANNEL_ID, 1]])
+            return [100]
         self.bot.send_answer.side_effect = check
         await ChatBot.handle_main_channel(self.bot, self.message())
         self.bot.send_answer.assert_awaited_once()
         self.assertEqual(self.saved(), [])
+
+    async def test_unsent_answer_forgotten_and_author_warned(self):
+        # Discord refuse tout l'envoi : Rika ne croit pas avoir répondu, et l'auteur sait qu'il doit renvoyer.
+        self.bot.send_answer.return_value = []
+        await ChatBot.handle_main_channel(self.bot, self.message())
+        self.bot.history.forget_exchange.assert_awaited_once_with(CHANNEL_ID,
+                                                                  self.bot.history.add_exchange.return_value)
+        self.bot.history.set_reply_ids.assert_not_awaited()
+        self.bot.safe_reply.assert_awaited_once_with(mock.ANY, SEND_ERROR)
+        self.assertEqual(self.saved(), [])  # prévenu : une reprise au démarrage lui répondrait en double
+
+    async def test_unsent_answer_kept_when_warning_fails_too(self):
+        # Discord injoignable : ni la réponse ni l'avertissement ne partent. Le message est repris au démarrage.
+        self.bot.send_answer.return_value = []
+        self.bot.safe_reply.return_value = False
+        await ChatBot.handle_main_channel(self.bot, self.message())
+        self.assertEqual(self.saved(), [[CHANNEL_ID, 1]])
 
     async def test_kept_when_bot_stops_during_the_call(self):
         await self.interrupted_during_call(ChatBot.handle_main_channel(self.bot, self.message()))
@@ -195,10 +214,23 @@ class MentionTest(WaitingTestCase):
     async def test_kept_during_the_call_then_forgotten(self):
         def check(*_args, **_kwargs):
             self.assertEqual(self.saved(), [[CHANNEL_ID, 1]])
+            return [100]
         self.bot.send_answer.side_effect = check
         await ChatBot.handle_mention(self.bot, self.mention())
         self.bot.send_answer.assert_awaited_once()
         self.assertEqual(self.saved(), [])
+
+    async def test_unsent_answer_author_warned(self):
+        self.bot.send_answer.return_value = []
+        await ChatBot.handle_mention(self.bot, self.mention())
+        self.bot.safe_reply.assert_awaited_once_with(mock.ANY, SEND_ERROR)
+        self.assertEqual(self.saved(), [])
+
+    async def test_unsent_answer_kept_when_warning_fails_too(self):
+        self.bot.send_answer.return_value = []
+        self.bot.safe_reply.return_value = False
+        await ChatBot.handle_mention(self.bot, self.mention())
+        self.assertEqual(self.saved(), [[CHANNEL_ID, 1]])
 
     async def test_kept_when_bot_stops_during_the_call(self):
         await self.interrupted_during_call(ChatBot.handle_mention(self.bot, self.mention()))
@@ -209,6 +241,25 @@ class MentionTest(WaitingTestCase):
         await ChatBot.handle_mention(self.bot, self.mention())
         self.bot.safe_reply.assert_awaited_once()
         self.assertEqual(self.saved(), [])
+
+
+@mock.patch("bot.discord_bot.typing", lambda channel: contextlib.nullcontext())
+@mock.patch("bot.discord_bot.emoji_names", lambda guild: [])
+@mock.patch("bot.discord_bot.discord_emojis", lambda text, guild: text)
+class DepartureTest(WaitingTestCase):
+    """Message d'absence (voir announce_departure) : personne ne l'attend, mais Rika ne doit pas croire l'avoir dit."""
+
+    async def test_unsent_departure_forgotten(self):
+        before, after = mock.Mock(available=True), mock.Mock(available=False)
+        self.bot.presence.status = after
+        self.bot.presence.departure_note.return_value = "Tu t'en vas."
+        self.bot._last_main_message = datetime.now(timezone.utc)
+        self.bot.get_channel.return_value = self.channel
+        self.channel.send = mock.AsyncMock(side_effect=OSError("réseau coupé"))
+        with self.assertLogs("chatbot.discord", "ERROR"):
+            await ChatBot.announce_departure(self.bot, before, after)
+        self.bot.history.forget_exchange.assert_awaited_once_with(CHANNEL_ID,
+                                                                  self.bot.history.add_exchange.return_value)
 
 
 class SafeWritingTest(WaitingTestCase):

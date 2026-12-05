@@ -187,6 +187,20 @@ class ConversationHistory:
             reply["ids"] = list(reply_ids)
             await self._save()
 
+    async def forget_exchange(self, channel_id: int | str, reply: dict) -> None:
+        """Retire un échange dont la réponse, renvoyée par add_exchange, n'a pu partir sur Discord : le bot ne doit
+        pas croire l'avoir dite. Rien ne change si la mémoire l'a déjà perdu (coupe, reset).
+        Sans verrou : appelé après une réponse, parfois sous le verrou du salon. Aucune attente entre la recherche et
+        le retrait : rien ne peut modifier la mémoire entre les deux."""
+        messages = self._data.get(str(channel_id), [])
+        index = next((i for i, entry in enumerate(messages) if entry is reply), None)
+        if index is None:
+            return
+        # La réponse et le message de l'utilisateur qui la précède : la mémoire alterne toujours les deux rôles.
+        start = index - 1 if index and messages[index - 1]["role"] == "user" else index
+        del messages[start:index + 1]
+        await self._save()
+
     async def reset(self, channel_id: int | str) -> None:
         """Vide la mémoire du salon, après la fin d'une éventuelle réponse en cours."""
         # Sans le verrou, une réponse en cours réécrirait son échange juste après le reset.

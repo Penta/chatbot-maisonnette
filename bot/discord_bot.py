@@ -60,16 +60,34 @@ MAX_BOT_REPLIES = 5
 # Passé ce délai sans message d'un bot dans le salon, le compte repart de zéro.
 BOT_STREAK_RESET = timedelta(minutes=10)
 UNEXPECTED_ERROR = "Désolé, une erreur inattendue est survenue."
+# Discord n'a laissé partir aucun morceau de la réponse (panne, réseau coupé, permission retirée…).
+SEND_ERROR = "Je n'ai pas réussi à envoyer ma réponse, renvoie ton message dans un instant."
 # Messages supprimés retenus (voir forget_deleted) : bien plus que ceux qui peuvent attendre une réponse en même temps.
 DELETED_KEPT = 1000
 
 
-async def warn_authors(reply: Callable[[discord.Message, str], Awaitable[None]],
-                       messages: list[discord.Message], text: str) -> None:
-    """Un appel à Claude a échoué : ces messages n'auront pas de réponse. Chaque auteur est prévenu, une
-    seule fois, sur son dernier message du lot : il sait qu'il doit le renvoyer."""
+async def warn_authors(reply: Callable[[discord.Message, str], Awaitable[bool]],
+                       messages: list[discord.Message], text: str) -> set[int]:
+    """Un appel à Claude ou l'envoi de la réponse a échoué : ces messages n'auront pas de réponse. Chaque auteur est
+    prévenu, une seule fois, sur son dernier message du lot : il sait qu'il doit le renvoyer. Renvoie les auteurs
+    que l'avertissement n'a pas pu atteindre (voir safe_reply)."""
+    unwarned = set()
     for message in {m.author.id: m for m in messages}.values():
-        await reply(message, text)
+        if not await reply(message, text):
+            unwarned.add(message.author.id)
+    return unwarned
+
+
+async def answer_not_sent(reply: Callable[[discord.Message, str], Awaitable[bool]],
+                          messages: list[discord.Message]) -> set[int]:
+    """Aucun morceau de la réponse à ces messages n'est parti. Chaque auteur est prévenu ; les messages de ceux que
+    l'avertissement n'atteint pas non plus (Discord injoignable) restent dans le fichier d'attente, pour une réponse
+    au prochain démarrage. Les autres en sortent : leurs auteurs les renverront, une reprise répondrait en double.
+    Renvoie les identifiants des messages à garder."""
+    logger.warning("Réponse à %s message(s) de #%s non envoyée : leurs auteurs sont prévenus si possible.", len(messages),
+                   messages[-1].channel)
+    unwarned = await warn_authors(reply, messages, SEND_ERROR)
+    return {m.id for m in messages if m.author.id in unwarned}
 
 
 def author_name(user: discord.User | discord.Member) -> str:
@@ -600,6 +618,7 @@ class ChatBot(commands.Bot):
         # Jusqu'au dernier message : une réponse différée est la seule tâche pour tous ceux de son attente.
         while True:
             batch: list[PendingMessage] = []
+            unsent: set[int] = set()  # réponse perdue, auteur pas prévenu : gardés pour le démarrage suivant
             try:
                 async with self.history.lock(channel.id):
                     # Tous les messages attendent ceux encore en préparation : sinon le bot répondrait à « tu en
@@ -654,11 +673,15 @@ class ChatBot(commands.Bot):
                     # Les longs blocs de code, envoyés en fichier joint, n'y sont que résumés (voir code_files.py).
                     memory = short_emojis(prepare(answer.text).memory)
                     reply = await self.history.add_exchange(channel.id, lines, memory, answer.web_used)
-                # Identifiants notés pour retrouver la réponse si elle est supprimée du salon (voir forget_deleted).
-                await self.history.set_reply_ids(reply, await self.send_answer(kept[-1], answer.text, reply=split))
+                if sent := await self.send_answer(kept[-1], answer.text, reply=split):
+                    # Identifiants notés pour retrouver la réponse si elle est supprimée du salon (voir forget_deleted).
+                    await self.history.set_reply_ids(reply, sent)
+                else:
+                    await self.history.forget_exchange(channel.id, reply)
+                    unsent = await answer_not_sent(self.safe_reply, kept)
             finally:
                 if batch:
-                    self.forget_waiting(*(p.message for p in batch))
+                    self.forget_waiting(*(p.message for p in batch if p.message.id not in unsent))
 
     async def handle_mention(self, message: discord.Message) -> None:
         # Comme dans le salon dédié : les mentions arrivées pendant une réponse attendent dans la file,
@@ -685,15 +708,18 @@ class ChatBot(commands.Bot):
                 return  # déjà parties avec une mention précédente
             if len(batch) > 1:
                 logger.info("%s mentions regroupées en une seule réponse dans #%s", len(batch), channel)
+            unsent: set[int] = set()
             try:
-                await self.answer_mention(batch, late)
+                unsent = await self.answer_mention(batch, late)
             finally:
-                self.forget_waiting(*batch)
+                self.forget_waiting(*(m for m in batch if m.id not in unsent))
                 self.held_files.release(*(m.id for m in batch))
 
-    async def answer_mention(self, mentions: list[discord.Message], late: Status | None = None) -> None:
+    async def answer_mention(self, mentions: list[discord.Message], late: Status | None = None) -> set[int]:
         """Hors du salon dédié : répond aux mentions d'un même salon en lisant les messages récents, en une
-        fois, ou en plusieurs réponses à la suite si elles ne tiennent pas dans une seule requête."""
+        fois, ou en plusieurs réponses à la suite si elles ne tiennent pas dans une seule requête.
+        Renvoie les mentions à garder dans le fichier d'attente (voir answer_not_sent)."""
+        unsent: set[int] = set()
         channel = mentions[-1].channel
         answered, parts = [], []
         for message in mentions:
@@ -756,10 +782,12 @@ class ChatBot(commands.Bot):
                 continue
             last = kept[-1]
             # En retard ou découpée, la réponse cite la dernière mention : on sait à quoi elle répond.
-            await self.send_answer(last, answer.text, reply=late is not None or split)
-            if late:
+            if not await self.send_answer(last, answer.text, reply=late is not None or split):
+                unsent |= await answer_not_sent(self.safe_reply, kept)
+            elif late:
                 me = last.guild.me if last.guild else self.user
                 sent.append(f"{author_name(me)} : {short_emojis(prepare(answer.text).memory)}")
+        return unsent
 
     async def mention_context(self, channel: discord.abc.Messageable, mention_ids: set[int],
                               before: discord.Message | None) -> list[str]:
@@ -894,7 +922,10 @@ class ChatBot(commands.Bot):
             except DISCORD_FAILURES as exc:
                 logger.error("Envoi du message d'absence impossible : %s", exc)
                 break
-        await self.history.set_reply_ids(reply, sent)
+        if sent:
+            await self.history.set_reply_ids(reply, sent)
+        else:  # personne ne l'a vu : le bot ne doit pas croire avoir prévenu le salon
+            await self.history.forget_exchange(channel.id, reply)
 
     async def speak_up(self, before: Status, after: Status) -> None:
         """Vient de finir son anime ou sa partie de jeu : en parle peut-être de lui-même dans le salon dédié, s'il
@@ -1232,22 +1263,25 @@ class ChatBot(commands.Bot):
                 break
         return sent
 
-    async def safe_reply(self, message: discord.Message, text: str) -> None:
+    async def safe_reply(self, message: discord.Message, text: str) -> bool:
         """Prévient l'auteur d'un message en y répondant ; si Discord refuse, à la suite dans le salon. Sauf si le
-        message a été supprimé : seul dans le salon, l'avertissement ne se rapporterait à rien."""
+        message a été supprimé : seul dans le salon, l'avertissement ne se rapporterait à rien.
+        Renvoie False si l'avertissement n'a pas pu partir, True s'il est parti ou s'il n'y avait personne à prévenir."""
         try:
             await message.reply(text, mention_author=False)
-            return
+            return True
         except DISCORD_FAILURES:
             pass
         try:
             await message.channel.fetch_message(message.id)
         except discord.NotFound:
             logger.info("Message %s supprimé : avertissement non envoyé.", message.id)
-            return
+            return True
         except DISCORD_FAILURES:
             pass  # existence inconnue (Discord injoignable…) : l'avertissement part quand même
         try:
             await message.channel.send(text)
         except DISCORD_FAILURES as exc:
             logger.error("Impossible d'envoyer un message : %s", exc)
+            return False
+        return True

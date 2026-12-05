@@ -87,6 +87,25 @@ class ExchangeTest(HistoryTestCase):
         self.assertEqual(history.get(1)[1]["content"], "réponse 1")
         self.assertEqual(history.get(2)[1]["content"], "réponse 2")
 
+    async def test_unsent_exchange_forgotten(self):
+        # Discord n'a laissé partir aucun morceau de la réponse : Rika ne doit pas croire l'avoir dite.
+        history = self.load()
+        await history.add_exchange(CHANNEL, [line(1, "Salut")], "Bonjour")
+        reply = await history.add_exchange(CHANNEL, [line(2, "Ça va ?")], "Très bien")
+        await history.add_exchange(CHANNEL, [line(3, "Et toi ?")], "Moi aussi")  # réponse suivante, déjà partie
+        await history.forget_exchange(CHANNEL, reply)
+        self.assertEqual([m["content"] for m in history.get(CHANNEL)],
+                         [said("Salut"), "Bonjour", said("Et toi ?"), "Moi aussi"])
+        self.assertEqual(self.load().get(CHANNEL), history.get(CHANNEL))
+
+    async def test_unsent_exchange_already_trimmed(self):
+        history = self.load(max_length=2)
+        reply = await history.add_exchange(CHANNEL, [line(1, "Salut")], "Bonjour")
+        await self.exchanges(history, 6, start=2)  # la mémoire a été coupée depuis
+        before = history.get(CHANNEL)
+        await history.forget_exchange(CHANNEL, reply)
+        self.assertEqual(history.get(CHANNEL), before)
+
     async def test_reloaded_from_file(self):
         history = self.load()
         await history.add_exchange(CHANNEL, [line(1, "Salut", attachments=[IMAGE_MARKER])], "Bonjour")

@@ -87,6 +87,7 @@ class MentionTest(unittest.IsolatedAsyncioTestCase):
         async def answer(mentions, late=None):
             calls.append([m.id for m in mentions])
             await release.wait()
+            return set()
         bot.answer_mention = answer
         channel = mock.Mock(id=CHANNEL_ID)
         tasks = [asyncio.create_task(ChatBot.handle_mention(bot, mock.Mock(id=1, channel=channel, attachments=[])))]
@@ -249,6 +250,7 @@ class MentionTest(unittest.IsolatedAsyncioTestCase):
             answer = mock.Mock(id=len(history) + 1, clean_content=text, attachments=[], stickers=[])
             answer.author.display_name = answer.author.name = "Rika"
             history.append(answer)
+            return [answer.id]
         bot.send_answer = mock.AsyncMock(side_effect=post)
         await ChatBot.answer_mention(bot, history[1:3])
 
@@ -285,6 +287,7 @@ class MentionTest(unittest.IsolatedAsyncioTestCase):
             answer = mock.Mock(id=len(history) + 1, clean_content=text, attachments=[], stickers=[])
             answer.author.display_name = answer.author.name = "Rika"
             history.append(answer)
+            return [answer.id]
         bot.send_answer = mock.AsyncMock(side_effect=post)
         return bot, history[:2]
 
@@ -384,8 +387,18 @@ class SendFailureTest(unittest.IsolatedAsyncioTestCase):
                             fetch_message=mock.AsyncMock(side_effect=discord.NotFound(mock.Mock(status=404), "inconnu")))
         message = mock.Mock(channel=channel, reply=mock.AsyncMock(
             side_effect=discord.HTTPException(mock.Mock(status=400), "Unknown message")))
-        await ChatBot.safe_reply(mock.Mock(), message, "Erreur.")
+        # Personne à prévenir : inutile de garder le message pour le prochain démarrage.
+        self.assertTrue(await ChatBot.safe_reply(mock.Mock(), message, "Erreur."))
         channel.send.assert_not_awaited()
+
+    async def test_warning_result(self):
+        # Le bot sait si l'auteur a été prévenu : sinon, une réponse perdue est gardée pour le prochain démarrage.
+        self.assertTrue(await ChatBot.safe_reply(mock.Mock(), mock.Mock(reply=mock.AsyncMock()), "Erreur."))
+        error = aiohttp.ClientConnectionError("réseau coupé")
+        channel = mock.Mock(send=mock.AsyncMock(side_effect=error), fetch_message=mock.AsyncMock())
+        message = mock.Mock(channel=channel, reply=mock.AsyncMock(side_effect=error))
+        with self.assertLogs("chatbot.discord", "ERROR"):
+            self.assertFalse(await ChatBot.safe_reply(mock.Mock(), message, "Erreur."))
 
     async def test_warning_sent_when_existence_unknown(self):
         for error in NETWORK_ERRORS:
