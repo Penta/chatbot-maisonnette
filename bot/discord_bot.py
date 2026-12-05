@@ -48,7 +48,8 @@ ROLE_MENTION = re.compile(r"<@&(\d+)>")
 CHANNEL_MENTION = re.compile(r"<#(\d+)>")
 # Couleur du message de démarrage : le vert du statut « en ligne » de Discord.
 ONLINE_COLOR = discord.Color(0x23A55A)
-# Longueur maximale du texte d'un message cité ou transféré transmis à Claude.
+# Longueur maximale du texte d'un message cité (bouton « Répondre ») transmis à Claude. Un message transféré,
+# lui, est lu en entier : c'est le message qu'on veut lui faire lire (voir read_forward).
 QUOTE_MAX_LENGTH = 500
 # Messages écrits par quelqu'un ; les autres types sont des messages système
 # (arrivée d'un membre, message épinglé, boost, fil créé…).
@@ -1171,7 +1172,9 @@ class ChatBot(commands.Bot):
         images = await self.attachments.quoted_images(snapshot.attachments, "transféré")
         # Contrairement à un message normal, le contenu transféré garde ses mentions brutes (<@123>).
         content = await self.clean_mentions(snapshot.content, message.guild)
-        description = self.describe_quoted(content, images, snapshot.attachments, snapshot.stickers)
+        # Texte gardé en entier, comme celui d'un message normal : c'est le message qu'on veut faire lire à Rika
+        # (« résume cet article »), pas une citation, et Discord le limite comme tout message (4 000 caractères).
+        description = self.describe_quoted(content, images, snapshot.attachments, snapshot.stickers, max_length=None)
         if not description:
             return None, []
         return f"du {self.timestamp(snapshot)} : {description}", images
