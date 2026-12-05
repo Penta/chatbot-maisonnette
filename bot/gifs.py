@@ -27,6 +27,9 @@ GRID_COLUMNS = 3
 CELL_SIZE = 360  # grand côté de chaque image de la grille : 1 080 × 720 au plus, environ 1 000 tokens
 GRID_GAP = 6  # trait blanc entre les images de la grille
 GIF_MAX_BYTES = 10_000_000
+# Formats d'animation (PNG : PNG animé). D'autres fichiers ont plusieurs images sans être animés : une photo de
+# téléphone en MPO (image HDR ou de profondeur en plus de la photo), un TIFF de plusieurs pages.
+ANIMATION_FORMATS = ("GIF", "WEBP", "PNG")
 # Au-delà, l'animation n'est pas parcourue (décoder des milliers d'images bloquerait le bot) : première image.
 GIF_MAX_TOTAL_PIXELS = 300_000_000
 DOWNLOAD_TIMEOUT = 30
@@ -140,6 +143,12 @@ async def download_gif(url: str) -> bytes | None:
         return None
 
 
+def frame_count(img: Image.Image) -> int:
+    """Images d'une animation (parcourues sans être décodées) ; 1 pour une image fixe, ou pour un fichier à
+    plusieurs images qui n'est pas une animation (voir ANIMATION_FORMATS)."""
+    return getattr(img, "n_frames", 1) if img.format in ANIMATION_FORMATS else 1
+
+
 def prepare_gif(data: bytes) -> tuple[ImageData, int]:
     """Prépare l'image d'un GIF pour Claude : une grille de GIF_FRAMES moments de l'animation, ou l'image
     seule si elle n'est pas animée. Renvoie (image, nombre de moments montrés). Lève ImageError.
@@ -158,7 +167,7 @@ def prepare_gif(data: bytes) -> tuple[ImageData, int]:
 
 def _prepare_gif(data: bytes) -> tuple[ImageData, int]:
     img = Image.open(io.BytesIO(data))
-    count = getattr(img, "n_frames", 1)
+    count = frame_count(img)
     pixels = img.width * img.height
     if count < 2 or pixels > MAX_PIXELS or pixels * count > GIF_MAX_TOTAL_PIXELS:
         return prepare_image(data), 1

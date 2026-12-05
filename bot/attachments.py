@@ -13,7 +13,8 @@ from PIL import Image
 
 from .config import Settings
 from .errors import UserFacingError
-from .gifs import download_gif, from_picker, gif_embed, gif_marker, gif_prompt, gif_source, gif_title, prepare_gif
+from .gifs import (download_gif, frame_count, from_picker, gif_embed, gif_marker, gif_prompt, gif_source, gif_title,
+                   prepare_gif)
 from .history import images_marker
 from .images import IMAGE_EXTENSIONS, ImageError, prepare_image
 from .media import ImageData
@@ -148,17 +149,19 @@ def prepare_attached_image(data: bytes) -> ImageData:
 
     Fonction bloquante (calculs sur l'image) : à appeler via asyncio.to_thread."""
     try:
-        animated = getattr(Image.open(io.BytesIO(data)), "n_frames", 1) > 1  # parcourt les images, sans les décoder
+        animated = frame_count(Image.open(io.BytesIO(data))) > 1
     except Exception:  # illisible ou trop grande : prepare_image le dira au membre avec son propre message
         animated = False
-    if animated:
-        try:
-            image, frames = prepare_gif(data)
-            image.frames = frames
-            return image
-        except ImageError as exc:  # animation abîmée en route : sa première image vaut mieux que rien
-            logger.info("Animation illisible, première image seulement : %s", exc.user_message)
-    return prepare_image(data)
+    if not animated:
+        return prepare_image(data)
+    try:
+        # Une animation trop longue à parcourir n'y montre que sa première image (frames = 1).
+        image, frames = prepare_gif(data)
+    except ImageError as exc:  # animation abîmée en route : sa première image vaut mieux que rien
+        logger.info("Animation illisible, première image seulement : %s", exc.user_message)
+        image, frames = prepare_image(data), 1
+    image.animated, image.frames = True, frames
+    return image
 
 
 def check_text_size(attachments: list[discord.Attachment]) -> None:

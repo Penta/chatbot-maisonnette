@@ -17,7 +17,7 @@ import aiohttp
 from PIL import Image, ImageDraw
 from pypdf import PdfWriter
 
-from bot import attachments, images, pdf_files
+from bot import attachments, gifs, images, pdf_files
 from bot.attachments import AttachmentReader
 from bot.claude_client import ClaudeClient
 from bot.images import MAX_DIMENSION, MAX_PIXELS, ImageError, prepare_image
@@ -390,7 +390,7 @@ class AnimatedAttachmentTest(unittest.IsolatedAsyncioTestCase):
         for fmt in ("GIF", "WEBP"):
             with self.subTest(fmt):
                 image = await self.reader.download_image(self.file(f"meme.{fmt.lower()}", animated(20, fmt)))
-                self.assertEqual(image.frames, 6)
+                self.assertEqual((image.animated, image.frames), (True, 6))
                 self.assertEqual(image.media_type, "image/jpeg")
                 self.assertGreater(opened(image.data).width, 100)  # plusieurs images côte à côte
 
@@ -401,13 +401,30 @@ class AnimatedAttachmentTest(unittest.IsolatedAsyncioTestCase):
     async def test_still_gif_unchanged(self):
         data = encode(Image.new("RGB", (100, 100), "red"), "GIF")
         image = await self.reader.download_image(self.file("fixe.gif", data))
-        self.assertEqual((image.frames, image.media_type, image.data), (1, "image/gif", data))
+        self.assertEqual((image.animated, image.frames, image.media_type, image.data), (False, 1, "image/gif", data))
+
+    async def test_multi_image_files_are_not_animations(self):
+        # Photo de téléphone en MPO (image HDR ou de profondeur en plus), TIFF de plusieurs pages : plusieurs images,
+        # mais pas une animation. La photo reste entière, au lieu d'une grille de vignettes.
+        photo = Image.new("RGB", (2000, 1500), "red")
+        for fmt, extra, options in (("MPO", Image.new("RGB", (500, 375), "blue"), {}),
+                                    ("TIFF", photo, {"compression": "tiff_deflate"})):
+            with self.subTest(fmt):
+                data = encode(photo, fmt, save_all=True, append_images=[extra], **options)
+                image = await self.reader.download_image(self.file(f"photo.{fmt.lower()}", data))
+                self.assertEqual((image.animated, image.frames), (False, 1))
+                self.assertEqual(max(opened(image.data).size), MAX_DIMENSION)
 
     async def test_broken_animation_shows_first_image(self):
-        # Animation illisible au-delà de sa première image : mieux vaut celle-ci que rien.
+        # Animation illisible au-delà de sa première image : mieux vaut celle-ci que rien, et Claude le sait.
         with mock.patch.object(attachments, "prepare_gif", side_effect=ImageError("GIF illisible.")):
             image = await self.reader.download_image(self.file("abime.gif", animated(5, "GIF")))
-        self.assertEqual((image.frames, image.media_type), (1, "image/gif"))
+        self.assertEqual((image.animated, image.frames, image.media_type), (True, 1, "image/gif"))
+
+    async def test_too_long_animation_shows_first_image(self):
+        with mock.patch.object(gifs, "GIF_MAX_TOTAL_PIXELS", 100 * 100 * 10):
+            image = await self.reader.download_image(self.file("long.gif", animated(20, "GIF")))
+        self.assertEqual((image.animated, image.frames), (True, 1))
 
     async def test_unreadable_file_keeps_image_message(self):
         with self.assertRaises(ImageError) as caught:
@@ -415,12 +432,15 @@ class AnimatedAttachmentTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Je n'arrive pas à lire cette image", caught.exception.user_message)
 
     def test_claude_told_it_is_an_animation(self):
-        grid = ImageData("image/jpeg", b"grille", frames=6)
-        for pictures, label in (([grid], "Image jointe"), ([ImageData("image/png", b"png"), grid], "Image 2")):
-            with self.subTest(label):
+        grid = ImageData("image/jpeg", b"grille", animated=True, frames=6)
+        first = ImageData("image/gif", b"gif", animated=True)
+        for pictures, label, said in (([grid], "Image jointe", "6 moments"),
+                                      ([ImageData("image/png", b"png"), grid], "Image 2", "6 moments"),
+                                      ([first], "Image jointe", "seule sa première image")):
+            with self.subTest(label=label, said=said):
                 content = ClaudeClient.build_user_content([("Regarde ça", pictures)])
                 texts = [block["text"] for block in content if block["type"] == "text"]
-                self.assertTrue(any(t.startswith(label) and "6 moments" in t for t in texts), texts)
+                self.assertTrue(any(t.startswith(label) and said in t for t in texts), texts)
 
     def test_still_image_not_described(self):
         content = ClaudeClient.build_user_content([("Regarde ça", [ImageData("image/png", b"png")])])

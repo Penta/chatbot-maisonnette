@@ -27,9 +27,11 @@ class ImageData:
     data: bytes
     name: str | None = None  # nom du fichier (PDF)
     pages: int = 1  # pages d'un PDF ; une image compte pour une page
-    # Image animée jointe au message : moments de l'animation réunis en grille (voir gifs.prepare_gif), annoncés
-    # à Claude avec l'image (voir ClaudeClient.build_user_content). 1 sinon, GIF du sélecteur compris : son
-    # explication est jointe au texte du message (voir gifs.gif_prompt).
+    # Image animée jointe au message, annoncée comme telle à Claude avec l'image (voir
+    # ClaudeClient.build_user_content), et nombre de moments de l'animation réunis en grille (voir
+    # gifs.prepare_gif) ; 1 : première image seulement (animation trop longue ou abîmée). Pas pour un GIF du
+    # sélecteur : son explication est jointe au texte du message (voir gifs.gif_prompt).
+    animated: bool = False
     frames: int = 1
 
     @property

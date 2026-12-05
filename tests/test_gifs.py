@@ -12,7 +12,7 @@ from aiohttp import web
 from aiohttp.test_utils import TestServer
 from PIL import Image
 
-from bot import gifs
+from bot import gifs, images
 from bot.attachments import AttachmentReader
 from bot.discord_bot import ChatBot
 from bot.gifs import GIF_FRAMES, download_gif, gif_embed, gif_source, looks_like_gif_link, prepare_gif
@@ -165,6 +165,19 @@ class PrepareGifTest(unittest.TestCase):
                         prepare_gif(data[:cut])
                     except ImageError:
                         pass
+
+    def test_multi_image_files_are_not_animations(self):
+        # Photo de téléphone en MPO (image HDR ou de profondeur en plus), TIFF de plusieurs pages : plusieurs images,
+        # mais pas une animation. Partagées par un lien Discord, elles restent une image en entier.
+        photo = Image.new("RGB", (2000, 1500), "red")
+        for fmt, extra, kind, options in (("MPO", Image.new("RGB", (500, 375), "blue"), "image/jpeg", {}),
+                                          ("TIFF", photo, "image/png", {"compression": "tiff_deflate"})):
+            with self.subTest(fmt):
+                buffer = io.BytesIO()
+                photo.save(buffer, format=fmt, save_all=True, append_images=[extra], **options)
+                image, shown = prepare_gif(buffer.getvalue())
+                self.assertEqual((image.media_type, shown), (kind, 1))
+                self.assertEqual(max(Image.open(io.BytesIO(image.data)).size), images.MAX_DIMENSION)
 
     def test_huge_animation_not_played(self):
         # Des milliers d'images à décoder bloqueraient le bot : seule la première est envoyée.
