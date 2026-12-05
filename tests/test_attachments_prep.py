@@ -19,6 +19,7 @@ from pypdf import PdfWriter
 
 from bot import attachments, images, pdf_files
 from bot.attachments import AttachmentReader
+from bot.claude_client import ClaudeClient
 from bot.images import MAX_DIMENSION, MAX_PIXELS, ImageError, prepare_image
 from bot.media import ImageData
 from bot.pdf_files import PdfError, prepare_pdf
@@ -366,6 +367,64 @@ class DownloadFailureTest(unittest.IsolatedAsyncioTestCase):
         with mock.patch.object(attachments, "DOWNLOAD_TIMEOUT", 0.01), self.assertLogs("chatbot.discord", "ERROR"):
             with self.assertRaises(ImageError):
                 await self.reader.download_image(self.file("lente.png", never_ends))
+
+
+def animated(count: int, fmt: str) -> bytes:
+    """Animation de count images de couleurs différentes."""
+    frames = [Image.new("RGB", (100, 100), (i * 12, 0, 255 - i * 12)) for i in range(count)]
+    return encode(frames[0], fmt, save_all=True, append_images=frames[1:], duration=100, loop=0)
+
+
+class AnimatedAttachmentTest(unittest.IsolatedAsyncioTestCase):
+    """GIF ou WebP animé joint au message : Claude voit le déroulé de l'animation, pas seulement sa première image
+    (l'API ne lit que celle-là), et sait qu'il regarde une animation."""
+
+    def setUp(self):
+        self.reader = AttachmentReader(SimpleNamespace(max_image_size=10_000_000))
+
+    @staticmethod
+    def file(name: str, data: bytes) -> SimpleNamespace:
+        return SimpleNamespace(filename=name, content_type=None, size=len(data), read=mock.AsyncMock(return_value=data))
+
+    async def test_animation_becomes_grid(self):
+        for fmt in ("GIF", "WEBP"):
+            with self.subTest(fmt):
+                image = await self.reader.download_image(self.file(f"meme.{fmt.lower()}", animated(20, fmt)))
+                self.assertEqual(image.frames, 6)
+                self.assertEqual(image.media_type, "image/jpeg")
+                self.assertGreater(opened(image.data).width, 100)  # plusieurs images côte à côte
+
+    async def test_quoted_animation_becomes_grid(self):
+        images = await self.reader.quoted_images([self.file("meme.gif", animated(20, "GIF"))], "cité")
+        self.assertEqual(images[0].frames, 6)
+
+    async def test_still_gif_unchanged(self):
+        data = encode(Image.new("RGB", (100, 100), "red"), "GIF")
+        image = await self.reader.download_image(self.file("fixe.gif", data))
+        self.assertEqual((image.frames, image.media_type, image.data), (1, "image/gif", data))
+
+    async def test_broken_animation_shows_first_image(self):
+        # Animation illisible au-delà de sa première image : mieux vaut celle-ci que rien.
+        with mock.patch.object(attachments, "prepare_gif", side_effect=ImageError("GIF illisible.")):
+            image = await self.reader.download_image(self.file("abime.gif", animated(5, "GIF")))
+        self.assertEqual((image.frames, image.media_type), (1, "image/gif"))
+
+    async def test_unreadable_file_keeps_image_message(self):
+        with self.assertRaises(ImageError) as caught:
+            await self.reader.download_image(self.file("photo.gif", b"pas une image"))
+        self.assertIn("Je n'arrive pas à lire cette image", caught.exception.user_message)
+
+    def test_claude_told_it_is_an_animation(self):
+        grid = ImageData("image/jpeg", b"grille", frames=6)
+        for pictures, label in (([grid], "Image jointe"), ([ImageData("image/png", b"png"), grid], "Image 2")):
+            with self.subTest(label):
+                content = ClaudeClient.build_user_content([("Regarde ça", pictures)])
+                texts = [block["text"] for block in content if block["type"] == "text"]
+                self.assertTrue(any(t.startswith(label) and "6 moments" in t for t in texts), texts)
+
+    def test_still_image_not_described(self):
+        content = ClaudeClient.build_user_content([("Regarde ça", [ImageData("image/png", b"png")])])
+        self.assertEqual([block["type"] for block in content], ["image", "text"])
 
 
 def pdf(pages: int, password: str | None = None, owner_password: str | None = None,

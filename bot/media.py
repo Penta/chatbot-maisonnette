@@ -27,6 +27,10 @@ class ImageData:
     data: bytes
     name: str | None = None  # nom du fichier (PDF)
     pages: int = 1  # pages d'un PDF ; une image compte pour une page
+    # Image animée jointe au message : moments de l'animation réunis en grille (voir gifs.prepare_gif), annoncés
+    # à Claude avec l'image (voir ClaudeClient.build_user_content). 1 sinon, GIF du sélecteur compris : son
+    # explication est jointe au texte du message (voir gifs.gif_prompt).
+    frames: int = 1
 
     @property
     def is_pdf(self) -> bool:

@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+import io
 import logging
 from typing import NamedTuple
 
 import aiohttp
 import discord
+from PIL import Image
 
 from .config import Settings
 from .errors import UserFacingError
@@ -139,6 +141,26 @@ def pick(attachments: list[discord.Attachment], read_pdfs: bool) -> Picked:
     return Picked(images[:MAX_IMAGES], pdf, texts, unread)
 
 
+def prepare_attached_image(data: bytes) -> ImageData:
+    """Prépare une image jointe pour Claude (voir prepare_image). Animée (GIF, WebP ou PNG animé), elle devient une
+    grille de quelques moments de l'animation, comme un GIF du sélecteur (voir gifs.prepare_gif) : l'API n'en lirait
+    que la première image, souvent pas la plus parlante.
+
+    Fonction bloquante (calculs sur l'image) : à appeler via asyncio.to_thread."""
+    try:
+        animated = getattr(Image.open(io.BytesIO(data)), "n_frames", 1) > 1  # parcourt les images, sans les décoder
+    except Exception:  # illisible ou trop grande : prepare_image le dira au membre avec son propre message
+        animated = False
+    if animated:
+        try:
+            image, frames = prepare_gif(data)
+            image.frames = frames
+            return image
+        except ImageError as exc:  # animation abîmée en route : sa première image vaut mieux que rien
+            logger.info("Animation illisible, première image seulement : %s", exc.user_message)
+    return prepare_image(data)
+
+
 def check_text_size(attachments: list[discord.Attachment]) -> None:
     """Lève TextFileError si ces fichiers texte dépassent ensemble TEXT_FILE_MAX_BYTES : vérifié sur la taille
     annoncée par Discord, avant tout téléchargement."""
@@ -239,7 +261,7 @@ class AttachmentReader:
             raise ImageError(f"Cette image est trop lourde (maximum {max_mb:.2f} Mo).")
 
         data = await fetch(attachment, "image", ImageError)
-        return await self._prepare(prepare_image, data)
+        return await self._prepare(prepare_attached_image, data)
 
     async def _prepare(self, prepare, data: bytes):
         """Réduit / convertit une image si besoin (dans un thread : ne bloque pas le bot), une à la fois

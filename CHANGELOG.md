@@ -11,6 +11,7 @@ Les versions les plus récentes sont en haut. Chaque entrée commence par un ré
 ### Changements
 
 - **Rika peut utiliser Fable 5.2**, le modèle le plus capable d'Anthropic, avec son coût estimé dans le journal. Pour l'activer : `CLAUDE_MODEL=claude-fable-5-2`.
+- **Rika voit toute l'animation d'un GIF envoyé en fichier joint**, et plus seulement sa première image, comme pour les GIF du sélecteur de Discord.
 
 ### Corrections
 

@@ -128,14 +128,21 @@ class ClaudeClient:
 
     @staticmethod
     def build_user_content(parts: list[tuple[str, list[ImageData]]]) -> str | list[dict]:
-        """Un ou plusieurs messages à la suite, chacun précédé de ses images (ou de son PDF) éventuels."""
+        """Un ou plusieurs messages à la suite, chacun précédé de ses images (ou de son PDF) éventuels. Une image
+        animée est annoncée comme telle : sinon, Claude prendrait sa grille pour plusieurs images différentes."""
         if not any(images for _, images in parts):
             return "\n".join(text for text, _ in parts)
         content: list[dict] = []
         for text, images in parts:
             for number, image in enumerate(images, 1):
-                if len(images) > 1:  # numérotées : Claude peut parler de « la deuxième image »
-                    content.append({"type": "text", "text": f"Image {number} :"})
+                # Numérotées : Claude peut parler de « la deuxième image ».
+                name = f"Image {number}" if len(images) > 1 else "Image jointe"
+                if image.frames > 1:
+                    content.append({"type": "text", "text": (
+                        f"{name} : une image animée (GIF ou autre), montrée par {image.frames} moments du début "
+                        "à la fin, à lire de gauche à droite puis de haut en bas :")})
+                elif len(images) > 1:
+                    content.append({"type": "text", "text": f"{name} :"})
                 content.append({
                     "type": "document" if image.is_pdf else "image",
                     "source": {
