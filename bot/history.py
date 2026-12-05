@@ -319,7 +319,8 @@ class ConversationHistory:
 
         La mémoire est coupée par blocs : elle grandit jusqu'à 3 × N messages, puis revient à N d'un coup.
         Chaque coupe change le début de la conversation et oblige à réécrire tout l'historique en cache,
-        ce qui coûte bien plus cher que d'en relire une partie plus longue (25 fois plus sur Opus 5.5).
+        ce qui coûte bien plus cher que d'en relire une partie plus longue (25 fois plus sur Sonnet et Opus 5.5,
+        50 fois sur Fable 5.2 : voir models.py).
         Après une pause, get() la ramène à N sans attendre."""
         return self._cut(messages) if len(messages) > self.limit else self._from_user(messages)
 
