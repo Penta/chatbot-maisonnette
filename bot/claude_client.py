@@ -28,6 +28,8 @@ logger = logging.getLogger("chatbot.claude")
 CONFIG_ERROR = "Je suis mal configuré, préviens l'administrateur du bot."
 TRUNCATED_ERROR = ("Ma réponse a été coupée avant que j'aie pu l'écrire. Si cela se répète, "
                    "préviens l'administrateur du bot.")
+# Claude a refusé de répondre (stop_reason « refusal ») : ses filtres de sécurité, ou lui-même.
+REFUSAL_ERROR = "Je ne peux pas répondre à ce message."
 
 # Nombre maximal de relances quand l'API met la réponse en pause pendant les recherches.
 MAX_CONTINUATIONS = 3
@@ -291,6 +293,11 @@ class ClaudeClient:
             text = cleaned
 
         stop_reason = responses[-1].stop_reason
+        if stop_reason == "refusal":
+            # Le refus peut tomber en cours de route : le début déjà écrit n'est pas une réponse, ni sur Discord
+            # ni dans l'historique, où le bot croirait l'avoir dit.
+            self._log_refusal(responses[-1], "Réponse", text)
+            raise ClaudeError(REFUSAL_ERROR)
         if stop_reason == "max_tokens":
             # Un appel d'outil coupé n'est pas exécuté : sans ce message, la note perdue passerait inaperçue.
             cut = [block.name for block in responses[-1].content if block.type in ("tool_use", "server_tool_use")]
@@ -363,6 +370,9 @@ class ClaudeClient:
         except ClaudeError:
             return None
         self._log_usage([response])
+        if response.stop_reason == "refusal":  # un statut coupé en plein milieu n'a pas de sens
+            self._log_refusal(response, "Statut personnalisé", self._final_text([response]))
+            return None
         lines = [line.strip() for line in self._final_text([response]).splitlines() if line.strip()]
         # Un emoji du serveur s'afficherait sous forme de code (<:nom:123…> ou :nom:) : on le retire.
         thought = SHORT_EMOJI.sub("", DISCORD_EMOJI.sub("", lines[0])).strip("\"'«» ") if lines else ""
@@ -423,6 +433,14 @@ class ClaudeClient:
         except anthropic.APIStatusError as exc:
             logger.error("Erreur de l'API (%s) : %s", exc.status_code, exc)
             raise ClaudeError("Une erreur est survenue de mon côté, réessaie dans un instant.")
+
+    @staticmethod
+    def _log_refusal(response, what: str, text: str) -> None:
+        """Journalise un refus de Claude, avec sa catégorie quand l'API la donne (stop_details peut manquer)."""
+        category = getattr(getattr(response, "stop_details", None), "category", None)
+        # Le texte jeté n'est pas recopié : seule sa longueur dit si le refus est venu en cours de route.
+        logger.warning("%s refusé par Claude (catégorie : %s) ; %s caractère(s) écrit(s) avant le refus, jeté(s).",
+                       what, category or "non précisée", len(text))
 
     @staticmethod
     def _api_message(exc: anthropic.APIStatusError) -> str:

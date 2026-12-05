@@ -15,6 +15,7 @@ Les versions les plus récentes sont en haut. Chaque entrée commence par un ré
 ### Corrections
 
 - **Le coût estimé dans le journal est juste avec Sonnet 5.5** : la relecture du cache y était comptée deux fois trop cher.
+- **Quand Claude refuse de répondre, Rika le dit**, au lieu d'envoyer une phrase coupée en plein milieu ou de prétendre n'avoir rien trouvé à dire.
 
 ---
 
