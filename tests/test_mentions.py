@@ -142,6 +142,20 @@ class MentionTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Alice : [message transféré] « Sortie de @Paulo le 12 mars » [pièce jointe]",
                       bot.claude.ask.await_args.args[1][0][0])
 
+    async def test_long_forward_in_context_not_cut(self):
+        # « Je transfère un article, @Rika résume-le » : le transfert est un message de la discussion comme les
+        # autres, pas une citation (coupée à QUOTE_MAX_LENGTH). Rika doit le lire en entier.
+        bot = fake_bot()
+        history = []
+        channel = fake_channel(history)
+        article = "Annonce officielle. " + "Le studio détaille la suite du jeu. " * 30 + "Sortie le 12 mars."
+        snapshot = mock.Mock(content=article, attachments=[], stickers=[])
+        forward = mock.Mock(id=1, clean_content="", attachments=[], stickers=[], message_snapshots=[snapshot])
+        forward.author.display_name = forward.author.name = "Alice"
+        history += [forward, fake_mention(2, "résume-le", channel)]
+        await ChatBot.answer_mention(bot, history[1:])
+        self.assertIn(f"Alice : [message transféré] « {article} »", bot.claude.ask.await_args.args[1][0][0])
+
     async def test_grouped_answer_sees_previous_answer(self):
         # La réponse à la 1re mention est postée après les mentions regroupées : elle doit être dans le contexte.
         bot = fake_bot()

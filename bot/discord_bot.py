@@ -1178,21 +1178,25 @@ class ChatBot(commands.Bot):
 
     async def forwarded_text(self, message: discord.Message) -> str:
         """Message transféré décrit en une ligne, sans ses images, pour le contexte d'une mention (vide s'il n'a
-        rien de lisible) : un transfert n'a ni texte ni fichier à lui, ils sont dans sa copie du message d'origine."""
+        rien de lisible) : un transfert n'a ni texte ni fichier à lui, ils sont dans sa copie du message d'origine.
+        Son texte n'est pas coupé : c'est un message de la discussion, comme les autres lignes du contexte (« je
+        transfère un article, résume-le »), pas une citation."""
         snapshot = message.message_snapshots[0]
         content = await self.clean_mentions(snapshot.content, message.guild)
-        description = self.describe_quoted(content, [], snapshot.attachments, snapshot.stickers)
+        description = self.describe_quoted(content, [], snapshot.attachments, snapshot.stickers, max_length=None)
         return f"[message transféré] {description}" if description else ""
 
     @staticmethod
     def describe_quoted(content: str, images: list[ImageData], attachments: list, stickers: list,
-                        texts: list[str] | None = None, too_long: list[str] | None = None) -> str:
+                        texts: list[str] | None = None, too_long: list[str] | None = None,
+                        max_length: int | None = QUOTE_MAX_LENGTH) -> str:
         """Description d'un message cité ou transféré (vide s'il n'y a rien de lisible). texts : noms de ses
-        fichiers texte lus ; too_long : ceux qui ne l'ont pas été, faute de place."""
+        fichiers texte lus ; too_long : ceux qui ne l'ont pas été, faute de place ; max_length : longueur du texte
+        au-delà de laquelle il est coupé (None : jamais)."""
         texts, too_long = texts or [], too_long or []
         content = short_emojis(content.strip())
-        if len(content) > QUOTE_MAX_LENGTH:
-            content = content[:QUOTE_MAX_LENGTH].rstrip() + "…"
+        if max_length is not None and len(content) > max_length:
+            content = content[:max_length].rstrip() + "…"
         parts = [f"« {content} »"] if content else []
         if len(images) > 1:
             parts.append(f"[ses {len(images)} images sont jointes à ce message]")
