@@ -26,9 +26,15 @@ class CacheReadCostTest(unittest.TestCase):
         self.assertEqual(logged_cost("claude-opus-5-5", 4.0, 20.0, cache_read_input_tokens=1_000_000),
                          "0.20000 $")
 
-    def test_sonnet_5_5_cache_read_at_10_percent(self):
+    def test_sonnet_5_5_cache_read_at_5_percent(self):
+        # 1 million de tokens lus en cache, à 2 $ le million : 0,10 $ sur Sonnet 5.5.
         self.assertEqual(logged_cost("claude-sonnet-5-5", 2.0, 10.0, cache_read_input_tokens=1_000_000),
-                         "0.20000 $")
+                         "0.10000 $")
+
+    def test_haiku_5_5_cache_read_at_10_percent(self):
+        # 1 million de tokens lus en cache, à 0,10 $ le million : 0,01 $ sur Haiku 5.5.
+        self.assertEqual(logged_cost("claude-haiku-5-5", 0.10, 0.50, cache_read_input_tokens=1_000_000),
+                         "0.01000 $")
 
     def test_unknown_model_cache_read_at_10_percent(self):
         # Modèle absent de la table, tarifs donnés dans le .env : 10 %, le cas le plus courant.

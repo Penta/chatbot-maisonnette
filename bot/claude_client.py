@@ -203,7 +203,7 @@ class ClaudeClient:
             system += self.memory.system_context()
 
         # Cache de prompt : les outils et la personnalité, identiques d'un message à l'autre, sont
-        # relus depuis le cache à 10 % du prix, 5 % sur Opus 5.5 (pendant 5 minutes, prolongées à chaque message).
+        # relus depuis le cache à 10 % du prix ou moins selon le modèle (pendant 5 minutes, prolongées à chaque message).
         # Le marqueur sur "system" couvre ce bloc fixe ; celui de la fin de l'historique et celui de premier
         # niveau (ou celui placé avant les fiches) couvrent en plus l'historique, qui change à chaque message
         # mais reprend le début de la requête précédente. Trois repères sur les quatre permis par l'API ;
@@ -460,7 +460,7 @@ class ClaudeClient:
         if price_input is None or price_output is None:
             cost = "inconnu (renseigne PRICE_INPUT_PER_MTOK et PRICE_OUTPUT_PER_MTOK dans le .env)"
         else:
-            # Écriture en cache : 125 % du prix d'entrée ; lecture depuis le cache : 10 % (5 % sur Opus 5.5).
+            # Écriture en cache : 125 % du prix d'entrée ; lecture depuis le cache : selon le modèle (voir models.py).
             read_ratio = cache_read_ratio(self.settings.model)
             amount = ((input_tokens + cache_write * 1.25 + cache_read * read_ratio) * price_input
                       + output_tokens * price_output) / 1_000_000

@@ -27,6 +27,7 @@ PRICES: dict[str, tuple[float, float]] = {
 # Prix de la lecture depuis le cache, en part du prix d'entrée, quand il diffère des 10 % habituels.
 _CACHE_READ_RATIOS: dict[str, float] = {
     "claude-opus-5-5": 0.05,  # 0,20 $ par million de tokens
+    "claude-sonnet-5-5": 0.05,  # 0,10 $ par million de tokens
 }
 _DEFAULT_CACHE_READ_RATIO = 0.1
 
