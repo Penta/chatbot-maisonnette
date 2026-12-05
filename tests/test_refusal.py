@@ -36,6 +36,16 @@ class RefusalTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(ctx.exception.user_message, REFUSAL_ERROR)
         self.assertIn("cyber", "\n".join(logs.output))
 
+    async def test_discarded_text_not_logged(self):
+        # Même avec une réflexion écrite dans le texte (retirée et journalisée d'ordinaire), le texte jeté
+        # n'est pas recopié dans le journal.
+        client = client_answering(response("refusal", "<thinking>adresse de Paulo</thinking>Alors"))
+        with self.assertLogs("chatbot.claude", "INFO") as logs, self.assertRaises(ClaudeError):
+            await client.ask([], [("Bonjour", [])])
+        journal = "\n".join(logs.output)
+        self.assertNotIn("Paulo", journal)
+        self.assertIn("Refus de Claude (réponse, catégorie : cyber)", journal)
+
     async def test_refusal_before_answer(self):
         # Refus avant le premier mot : Rika ne prétend pas n'avoir rien trouvé à dire.
         client = client_answering(response("refusal", None))

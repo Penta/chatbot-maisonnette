@@ -287,17 +287,18 @@ class ClaudeClient:
 
         text = self._final_text(responses)
         web_used = self._log_usage(responses)
+        stop_reason = responses[-1].stop_reason
+        if stop_reason == "refusal":
+            # Le refus peut tomber en cours de route : le début déjà écrit n'est pas une réponse, ni sur Discord
+            # ni dans l'historique, où le bot croirait l'avoir dit. Avant le nettoyage de la réflexion, qui
+            # recopierait ce texte dans le journal.
+            self._log_refusal(responses[-1], "réponse", text)
+            raise ClaudeError(REFUSAL_ERROR)
         # Sans ce nettoyage, la réflexion affichée resterait en mémoire et le modèle l'imiterait ensuite.
         if (cleaned := strip_reasoning(text)) != text:
             logger.warning("Réflexion écrite dans la réponse, retirée avant l'envoi : %r", text[:500])
             text = cleaned
 
-        stop_reason = responses[-1].stop_reason
-        if stop_reason == "refusal":
-            # Le refus peut tomber en cours de route : le début déjà écrit n'est pas une réponse, ni sur Discord
-            # ni dans l'historique, où le bot croirait l'avoir dit.
-            self._log_refusal(responses[-1], "Réponse", text)
-            raise ClaudeError(REFUSAL_ERROR)
         if stop_reason == "max_tokens":
             # Un appel d'outil coupé n'est pas exécuté : sans ce message, la note perdue passerait inaperçue.
             cut = [block.name for block in responses[-1].content if block.type in ("tool_use", "server_tool_use")]
@@ -371,7 +372,7 @@ class ClaudeClient:
             return None
         self._log_usage([response])
         if response.stop_reason == "refusal":  # un statut coupé en plein milieu n'a pas de sens
-            self._log_refusal(response, "Statut personnalisé", self._final_text([response]))
+            self._log_refusal(response, "statut personnalisé", self._final_text([response]))
             return None
         lines = [line.strip() for line in self._final_text([response]).splitlines() if line.strip()]
         # Un emoji du serveur s'afficherait sous forme de code (<:nom:123…> ou :nom:) : on le retire.
@@ -439,7 +440,7 @@ class ClaudeClient:
         """Journalise un refus de Claude, avec sa catégorie quand l'API la donne (stop_details peut manquer)."""
         category = getattr(getattr(response, "stop_details", None), "category", None)
         # Le texte jeté n'est pas recopié : seule sa longueur dit si le refus est venu en cours de route.
-        logger.warning("%s refusé par Claude (catégorie : %s) ; %s caractère(s) écrit(s) avant le refus, jeté(s).",
+        logger.warning("Refus de Claude (%s, catégorie : %s) : %s caractère(s) écrit(s) avant le refus, jeté(s).",
                        what, category or "non précisée", len(text))
 
     @staticmethod
