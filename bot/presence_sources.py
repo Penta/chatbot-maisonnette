@@ -226,11 +226,18 @@ class PresenceSources:
 
     @staticmethod
     async def game_details(appid: int) -> Game | None:
-        """Fiche d'un jeu sur la boutique, ou None s'il ne convient pas (introuvable, pas un jeu, pas sorti, pour adultes)."""
+        """Fiche d'un jeu sur la boutique, ou None s'il ne convient pas (introuvable, pas un jeu, pas sorti, pour adultes).
+        Réponse d'une forme inattendue (Steam répond parfois « null ») : SourceError."""
         async with aiohttp.ClientSession(timeout=TIMEOUT) as session:
             data = await get_json(session, "GET", STEAM_DETAILS_URL,
                                   params={"appids": str(appid), "l": "french", "cc": "fr"})
-        entry = data.get(str(appid)) or {}
+        try:
+            return PresenceSources._game(data.get(str(appid)) or {})
+        except (AttributeError, TypeError):
+            raise SourceError("réponse inattendue") from None
+
+    @staticmethod
+    def _game(entry: dict) -> Game | None:
         info = entry.get("data") if entry.get("success") else None
         if not info or info.get("type") != "game" or not info.get("name"):
             return None

@@ -167,6 +167,15 @@ class GameDetailsTest(unittest.IsolatedAsyncioTestCase):
     async def test_missing_release_date_counts_as_released(self):
         self.assertEqual((await self.details()).name, "Celeste")
 
+    async def test_unexpected_response_is_a_source_error(self):
+        # Steam répond parfois « null » (vérifié sur un identifiant invalide) : pas une fiche, mais pas un plantage.
+        for response in (None, [], {"42": "erreur"}, {"42": {"success": True, "data": {"type": "game", "name": "Celeste",
+                                                           "release_date": "2018"}}}):
+            with self.subTest(response=response), \
+                    mock.patch("bot.presence_sources.get_json", mock.AsyncMock(return_value=response)):
+                with self.assertRaises(SourceError):
+                    await PresenceSources.game_details(42)
+
 
 class FetchAnimeTest(unittest.IsolatedAsyncioTestCase):
     """Seuls les épisodes déjà diffusés sont proposés, même quand AniList connaît le total prévu."""
