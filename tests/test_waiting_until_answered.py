@@ -109,14 +109,16 @@ class MainChannelTest(WaitingTestCase):
                                                                   self.bot.history.add_exchange.return_value)
         self.bot.history.set_reply_ids.assert_not_awaited()
         self.bot.safe_reply.assert_awaited_once_with(mock.ANY, SEND_ERROR)
-        self.assertEqual(self.saved(), [])  # prévenu : une reprise au démarrage lui répondrait en double
+        self.assertEqual(self.saved(), [])
 
-    async def test_unsent_answer_kept_when_warning_fails_too(self):
-        # Discord injoignable : ni la réponse ni l'avertissement ne partent. Le message est repris au démarrage.
+    async def test_unsent_answer_forgotten_even_when_warning_fails(self):
+        # Discord injoignable : ni la réponse ni l'avertissement ne partent. Le bot ne redémarre pas pour autant :
+        # gardé, le message ne serait repris qu'au prochain démarrage, parfois des jours plus tard, alors que son
+        # auteur l'a sans doute déjà renvoyé.
         self.bot.send_answer.return_value = []
-        self.bot.safe_reply.return_value = False
+        self.bot.safe_reply.return_value = None
         await ChatBot.handle_main_channel(self.bot, self.message())
-        self.assertEqual(self.saved(), [[CHANNEL_ID, 1]])
+        self.assertEqual(self.saved(), [])
 
     async def test_kept_when_bot_stops_during_the_call(self):
         await self.interrupted_during_call(ChatBot.handle_main_channel(self.bot, self.message()))
@@ -226,11 +228,11 @@ class MentionTest(WaitingTestCase):
         self.bot.safe_reply.assert_awaited_once_with(mock.ANY, SEND_ERROR)
         self.assertEqual(self.saved(), [])
 
-    async def test_unsent_answer_kept_when_warning_fails_too(self):
+    async def test_unsent_answer_forgotten_even_when_warning_fails(self):
         self.bot.send_answer.return_value = []
-        self.bot.safe_reply.return_value = False
+        self.bot.safe_reply.return_value = None
         await ChatBot.handle_mention(self.bot, self.mention())
-        self.assertEqual(self.saved(), [[CHANNEL_ID, 1]])
+        self.assertEqual(self.saved(), [])
 
     async def test_kept_when_bot_stops_during_the_call(self):
         await self.interrupted_during_call(ChatBot.handle_mention(self.bot, self.mention()))
