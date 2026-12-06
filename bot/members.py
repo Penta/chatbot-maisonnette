@@ -18,7 +18,7 @@ logger = logging.getLogger("chatbot.members")
 # membre n'a rien choisi, et suit alors MEMORY_DEFAULT (voir _unchosen).
 FILE_VERSION = 4
 # Dates des modifications faites à la main avec /memoire (voir MemoryStore.edited), rangé à côté du registre.
-# Toute désactivation de la mémoire y laisse la date de sa fiche (voir MemoryStore.forget).
+# Depuis la 5.11, toute désactivation de la mémoire y laisse la date de sa fiche (voir MemoryStore.forget).
 EDITS_FILE = "modifications.json"
 _EDITED_MEMBER = re.compile(r"^membres/(\d+)\.md$")
 # Noms Discord d'un membre : nom d'utilisateur (unique), nom d'affichage, pseudo sur le serveur.
@@ -154,7 +154,12 @@ class MemberRegistry:
         le membre l'avait désactivée lui-même ou n'avait rien choisi. Seul le premier cas laisse une trace : la
         date de sa fiche dans EDITS_FILE (voir MemoryStore.forget). Les autres n'ont rien choisi, et suivent
         désormais MEMORY_DEFAULT. Fichier des dates illisible : dans le doute, personne n'est changé, et la
-        conversion est retentée au démarrage suivant (renvoie False)."""
+        conversion est retentée au démarrage suivant (renvoie False).
+
+        Limite : la 5.10 (mémoire activée par défaut, à désactiver soi-même) ne datait rien. Un membre qui l'avait
+        désactivée alors est pris pour un membre sans choix : .env.exemple et le README le signalent à
+        l'administrateur, avant MEMORY_DEFAULT=on. Une date sans désactivation (anciennes notes retirées
+        avant la 5.14) fait au contraire garder la mémoire désactivée : dans le doute, rien n'est activé."""
         try:
             edits = json.loads((self.file_path.parent / EDITS_FILE).read_text(encoding="utf-8-sig"))
             if not isinstance(edits, dict):

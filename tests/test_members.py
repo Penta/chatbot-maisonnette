@@ -164,7 +164,7 @@ class DefaultMemoryTest(unittest.IsolatedAsyncioTestCase):
 
 class UnchosenConversionTest(unittest.TestCase):
     """Registre en version 3 : « memory » faux ne disait pas si le membre avait désactivé la mémoire lui-même ou
-    n'avait rien choisi. Seul le premier laisse la date de sa fiche dans modifications.json."""
+    n'avait rien choisi. Depuis la 5.11, seul le premier laisse la date de sa fiche dans modifications.json."""
 
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
