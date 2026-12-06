@@ -12,6 +12,7 @@ Les versions les plus récentes sont en haut. Chaque entrée commence par un ré
 
 - **Rika peut utiliser Fable 5.2**, le modèle le plus capable d'Anthropic, avec son coût estimé dans le journal. Pour l'activer : `CLAUDE_MODEL=claude-fable-5-2`.
 - **La mémoire des membres peut être activée pour tous par défaut**, avec `MEMORY_DEFAULT=on`. Chacun peut toujours la désactiver avec `/memoire`, et ce choix est respecté. Le registre des membres change de format : revenir ensuite à une version plus ancienne du bot couperait la mémoire.
+- **Rika parle librement de ce qu'elle a retenu sur chacun**, à tous les membres, sujets personnels compris : la mémoire est pensée pour un petit serveur entre amis.
 - **Rika peut retenir ce qu'on dit d'un membre dont la fiche est encore vide**, même quand on parle de lui sans le mentionner avec @.
 - **Rika voit toute l'animation d'un GIF envoyé en fichier joint**, et plus seulement sa première image, comme pour les GIF du sélecteur de Discord.
 

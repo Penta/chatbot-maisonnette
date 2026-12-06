@@ -637,7 +637,9 @@ class ConfirmationTextsTest(MemoryTestCase):
         text = await self.question(target, "ask_enable")
         self.assertIn("ce que d'autres membres lui racontent", text)
         self.assertIn("noté dans sa fiche avec ton nom", text)  # ses propres propos, montrés aux autres
-        self.assertIn("administrateurs du serveur peuvent la voir, en supprimer des lignes ou l'effacer", text)
+        self.assertIn("avec toi comme avec les autres membres", text)  # Rika en parle aux autres
+        self.assertIn("administrateurs du serveur peuvent voir ta fiche elle-même, en supprimer des lignes ou l'effacer",
+                      text)
         interaction = interaction_mock()
         await card.enable(interaction)
         self.assertTrue(self.members.memory_enabled(222))

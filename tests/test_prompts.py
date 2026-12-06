@@ -16,7 +16,8 @@ class PromptsTest(unittest.TestCase):
         note = MEMBER_MEMORY_NOTE.format(member_limit=3000, server_limit=5000, max_nicknames=5, max_nickname_length=32,
                                          max_lines=25)
         self.assertNotIn("{", note)
-        self.assertIn("ne récite jamais la fiche", note)
+        self.assertIn("tu peux parler à chacun de ce que tu sais sur les autres", note)
+        self.assertNotIn("ne récite jamais", note)  # serveur privé entre amis : plus de fiches tues aux autres
 
     def test_thought_status_asks_for_mood_not_activity(self):
         # Le statut « pensée » décrivait parfois une activité (« Lis un manga ») au lieu d'une humeur.

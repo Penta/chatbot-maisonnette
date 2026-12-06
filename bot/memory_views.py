@@ -367,9 +367,9 @@ class MemoryCard:
                     f"conversations (tes goûts, tes projets…), y compris ce que d'autres membres lui racontent "
                     f"sur toi, avec leur nom comme source (« d'après … »). De même, ce que tu lui racontes sur "
                     f"un autre membre qui a activé la mémoire peut être noté dans sa fiche avec ton nom, et il "
-                    f"la voit. Ce qui est retenu sert dans la conversation, mais ta fiche n'est jamais récitée "
-                    f"aux autres ; à part toi, seuls les administrateurs du serveur peuvent la voir, en "
-                    f"supprimer des lignes ou l'effacer. Avec /memoire, tu pourras la voir, y ajouter, modifier ou supprimer des lignes, ou désactiver la mémoire.")
+                    f"la voit. Ce qui est retenu sert dans la conversation, avec toi comme avec les autres "
+                    f"membres. À part toi, seuls les administrateurs du serveur peuvent voir ta fiche elle-même, "
+                    f"en supprimer des lignes ou l'effacer. Avec /memoire, tu pourras la voir, y ajouter, modifier ou supprimer des lignes, ou désactiver la mémoire.")
         await confirm(interaction, self, question, self.enable)
 
     async def enable(self, interaction: discord.Interaction) -> None:
