@@ -394,6 +394,26 @@ class NotEnabledTest(MemoryTestCase):
         self.assertIn("membres/222.md", self.store.notes_for([222]))
 
 
+class DefaultMemoryStoreTest(MemoryTestCase):
+    """MEMORY_DEFAULT=on : Alice n'a rien choisi, Rika peut noter sur elle ; plus rien dès qu'elle désactive."""
+
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        self.members.default_memory = True
+        await self.members.see(222, "alice", "Alice")
+
+    async def test_notes_allowed(self):
+        await self.tool(fichier="membres/222.md", texte="habite à Lyon")
+        self.assertIn("membres/222.md", self.store.notes_for([222]))
+        self.assertIn("Alice", self.store.system_context())
+
+    async def test_disabled_by_the_member(self):
+        await self.tool(fichier="membres/222.md", texte="habite à Lyon")
+        self.assertIsNone(await self.store.forget(222, by="alice"))
+        await self.tool(expect_error=True, fichier="membres/222.md", texte="aime le thé")
+        self.assertEqual(self.store.notes_for([222]), "")
+
+
 class ForgetTest(MemoryTestCase):
     async def test_server_file_untouched(self):
         # Claude n'y note rien sur les membres : le membre est invité à le faire vérifier.

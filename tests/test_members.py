@@ -44,7 +44,7 @@ class BrokenRegistryTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_unknown_version(self):
         # Les registres d'avant la 5.11 (version 1, ou sans version) ne sont plus convertis.
-        for version in (1, "3", None, 4):
+        for version in (1, "3", None, FILE_VERSION + 1):
             with self.subTest(version=version):
                 text = json.dumps({"version": version, "members": {"111": ENTRY}})
                 with self.assertLogs("chatbot.members", "ERROR"):
@@ -121,6 +121,7 @@ class SaveFailureTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(self.saved_memory())
 
     async def test_unchanged_setting_not_rewritten(self):
+        await self.registry.set_memory(111, False)
         with mock.patch("bot.members.write_atomic") as write:
             self.assertTrue(await self.registry.set_memory(111, False))
         write.assert_not_called()
@@ -128,7 +129,93 @@ class SaveFailureTest(unittest.IsolatedAsyncioTestCase):
     async def test_disabled_by_default(self):
         self.assertFalse(self.registry.memory_enabled(111))
         self.assertFalse(self.registry.memory_enabled(999))  # membre inconnu
-        self.assertFalse(self.saved_memory())
+        self.assertIsNone(self.saved_memory())  # aucun choix du membre
+
+
+class DefaultMemoryTest(unittest.IsolatedAsyncioTestCase):
+    """MEMORY_DEFAULT=on : la mémoire est activée pour qui n'a rien choisi, jamais contre le choix d'un membre."""
+
+    async def asyncSetUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.path = Path(self._tmp.name) / "registre.json"
+        self.registry = MemberRegistry(self.path, default_memory=True)
+        await self.registry.see(111, "bob", "Bob")
+
+    async def asyncTearDown(self):
+        self._tmp.cleanup()
+
+    async def test_new_member_enabled(self):
+        self.assertTrue(self.registry.memory_enabled(111))
+        self.assertFalse(self.registry.memory_enabled(999))  # membre inconnu du registre
+
+    async def test_choice_kept_after_restart(self):
+        await self.registry.set_memory(111, False)
+        self.assertFalse(self.registry.memory_enabled(111))
+        self.assertFalse(MemberRegistry(self.path, default_memory=True).memory_enabled(111))
+
+    async def test_default_off_again(self):
+        # MEMORY_DEFAULT remis à off : ceux qui n'ont rien choisi n'ont plus la mémoire, ceux qui l'ont activée la gardent.
+        await self.registry.see(222, "alice", "Alice")
+        await self.registry.set_memory(222, True)
+        registry = MemberRegistry(self.path)
+        self.assertFalse(registry.memory_enabled(111))
+        self.assertTrue(registry.memory_enabled(222))
+
+
+class UnchosenConversionTest(unittest.TestCase):
+    """Registre en version 3 : « memory » faux ne disait pas si le membre avait désactivé la mémoire lui-même ou
+    n'avait rien choisi. Seul le premier laisse la date de sa fiche dans modifications.json."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.path = Path(self._tmp.name) / "registre.json"
+        self.edits = self.path.parent / "modifications.json"
+        members = {"1": {**ENTRY, "memory": True}, "2": {**ENTRY, "memory": False},
+                   "3": {**ENTRY, "memory": False}}
+        self.path.write_text(json.dumps({"version": 3, "members": members}), encoding="utf-8")
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def saved(self) -> dict:
+        return json.loads(self.path.read_text(encoding="utf-8"))
+
+    def test_only_unchosen_follow_the_default(self):
+        # Le membre 3 a désactivé la mémoire (sa fiche a une date) ; le 2 ne l'a jamais activée.
+        self.edits.write_text(json.dumps({"membres/3.md": "01/12/2026 20:00", "serveur.md": "02/12/2026 10:00"}),
+                              encoding="utf-8")
+        with self.assertLogs("chatbot.members", "INFO"):
+            registry = MemberRegistry(self.path, default_memory=True)
+        self.assertEqual([registry.memory_enabled(i) for i in ("1", "2", "3")], [True, True, False])
+        saved = self.saved()
+        self.assertEqual(saved["version"], FILE_VERSION)
+        self.assertEqual([saved["members"][i]["memory"] for i in ("1", "2", "3")], [True, None, False])
+
+    def test_without_dates_file(self):
+        with self.assertLogs("chatbot.members", "INFO"):
+            registry = MemberRegistry(self.path, default_memory=True)
+        self.assertTrue(registry.memory_enabled("2"))
+        self.assertTrue(registry.memory_enabled("3"))
+
+    def test_default_off_changes_nothing_visible(self):
+        with self.assertLogs("chatbot.members", "INFO"):
+            registry = MemberRegistry(self.path)
+        self.assertEqual([registry.memory_enabled(i) for i in ("1", "2", "3")], [True, False, False])
+
+    def test_unreadable_dates_file_retried(self):
+        # Dans le doute, personne n'est changé, et la conversion est retentée au démarrage suivant.
+        self.edits.write_text("{pas du json", encoding="utf-8")
+        with self.assertLogs("chatbot.members", "WARNING"):
+            registry = MemberRegistry(self.path, default_memory=True)
+        self.assertFalse(registry.memory_enabled("2"))
+        asyncio.run(registry.see(4, "alice", "Alice"))  # une sauvegarde entre-temps ne perd pas la conversion
+        self.assertEqual(self.saved()["version"], 3)
+        self.edits.write_text("{}", encoding="utf-8")
+        with self.assertLogs("chatbot.members", "INFO"):
+            registry = MemberRegistry(self.path, default_memory=True)
+        self.assertTrue(registry.memory_enabled("2"))
+        self.assertTrue(registry.memory_enabled("4"))
+        self.assertEqual(self.saved()["version"], FILE_VERSION)
 
 
 class OldFilesRemovalTest(unittest.TestCase):

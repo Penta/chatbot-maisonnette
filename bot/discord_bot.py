@@ -244,7 +244,8 @@ class ChatBot(commands.Bot):
             allowed_mentions=discord.AllowedMentions.none(),
         )
         self.settings = settings
-        self.members = MemberRegistry(settings.memory_dir / "registre.json") if settings.memory else None
+        self.members = (MemberRegistry(settings.memory_dir / "registre.json", settings.memory_default)
+                        if settings.memory else None)
         if self.members and self.members.broken:
             self.members = None  # registre illisible : mémoire coupée comme avec MEMORY=off (voir MemberRegistry)
         self.memory = MemoryStore(settings.memory_dir, self.members, settings.memory_member_limit,
@@ -302,6 +303,8 @@ class ChatBot(commands.Bot):
             await asyncio.to_thread(self.memory.index)
         s = self.settings
         memory = "off" if not s.memory else f"on ({s.memory_dir})" if self.memory else "coupée (registre illisible)"
+        if self.memory and s.memory_default:
+            memory += ", activée pour tous ceux qui ne l'ont pas désactivée"
         thinking = "on" if s.thinking else "off"
         if not s.thinking and thinking_off(s.model) is None:
             # Ce modèle réfléchit toujours : seul EFFORT en règle la quantité.
@@ -328,6 +331,8 @@ class ChatBot(commands.Bot):
                            s.api_timeout, s.max_tokens, " avec la recherche web" if s.web_search else "", needed)
         if self._memory_warning:
             logger.warning("%s", self._memory_warning)  # rappelé dans le message « En ligne »
+        if s.memory_default and not s.memory:
+            logger.warning("MEMORY_DEFAULT est ignoré : la mémoire des membres est coupée (MEMORY=off).")
         if s.spontaneous_per_day and not self.presence:
             logger.warning("SPONTANEOUS_PER_DAY est ignoré : les messages spontanés nécessitent PRESENCE=on.")
         if self.presence:

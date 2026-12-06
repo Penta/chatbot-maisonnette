@@ -16,13 +16,11 @@ from datetime import datetime, tzinfo
 from pathlib import Path
 
 from .files import write_atomic
-from .members import NAME_KEYS, MemberRegistry, display_name, with_username
+from .members import EDITS_FILE, NAME_KEYS, MemberRegistry, display_name, with_username
 
 logger = logging.getLogger("chatbot.memory")
 
 SERVER_FILE = "serveur.md"
-# Date de la dernière modification à la main (/memoire) de chaque fichier, rangée à côté des fichiers.
-EDITS_FILE = "modifications.json"
 # Format des dates des messages de la conversation (voir ChatBot.timestamp), pour que Claude compare.
 DATE_FORMAT = "%d/%m/%Y %H:%M"
 MEMBER_FILE = re.compile(r"^membres/(\d+)\.md$")
@@ -231,7 +229,7 @@ class MemoryStore:
         for member_id, entry in self.members.members().items():
             # Mémoire pas activée (membre seulement mentionné, ou qui ne la veut pas) : rien n'est noté
             # sur ce membre.
-            if not entry["memory"] or member_id not in self.index():
+            if not self.members.memory_enabled(member_id) or member_id not in self.index():
                 continue
             name = display_name(entry)
             # Le membre écrit ses surnoms lui-même avec /memoire : « Surnoms : Alice » ferait noter dans
@@ -273,7 +271,7 @@ class MemoryStore:
         sections, skipped = [], []
         for member_id in ids:
             entry = self.members.get(member_id)
-            if entry is None or not entry["memory"]:
+            if entry is None or not self.members.memory_enabled(member_id):
                 continue
             path = self.member_file(member_id)
             name = with_username(display_name(entry), entry["username"])
@@ -739,7 +737,7 @@ class MemoryStore:
         entry = self.members.get(match.group(1))
         if entry is None:
             return None, "Membre inconnu : utilise un chemin de la liste des membres."
-        if not entry["memory"]:
+        if not self.members.memory_enabled(match.group(1)):
             return None, f"{display_name(entry)} n'a pas activé la mémoire : ne note rien sur ce membre."
         return self.member_limit, display_name(entry)
 

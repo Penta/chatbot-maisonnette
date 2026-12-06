@@ -181,6 +181,8 @@ class Settings:
 
     # Mémoire des membres : fiches tenues par Claude (voir members.py)
     memory: bool
+    # Mémoire activée pour les membres qui n'ont pas fait de choix avec /memoire (voir MemberRegistry)
+    memory_default: bool
     memory_dir: Path
     memory_member_limit: int   # caractères maximum d'une fiche de membre
     memory_server_limit: int   # caractères maximum du fichier général
@@ -260,6 +262,9 @@ def load_settings() -> Settings:
     memory_raw = (_get_str("MEMORY", default="off") or "off").lower()
     if memory_raw not in ("on", "off"):
         errors.append(f"MEMORY doit valoir « on » ou « off » (valeur actuelle : {memory_raw!r}).")
+    memory_default_raw = (_get_str("MEMORY_DEFAULT", default="off") or "off").lower()
+    if memory_default_raw not in ("on", "off"):
+        errors.append(f"MEMORY_DEFAULT doit valoir « on » ou « off » (valeur actuelle : {memory_default_raw!r}).")
     history_file = Path(_get_str("HISTORY_FILE", default="conversation_history.json"))
     # Vide : à côté de l'historique, comme les autres fichiers du bot (donc sur le même volume avec Docker).
     memory_dir = _get_str("MEMORY_DIR")
@@ -306,6 +311,7 @@ def load_settings() -> Settings:
         history_file=history_file,
         personality_file=Path(_get_str("PERSONALITY_FILE", default="personality_prompt.txt")),
         memory=memory_raw == "on",
+        memory_default=memory_default_raw == "on",
         memory_dir=Path(memory_dir) if memory_dir else history_file.with_name("memories"),
         # Chaque fiche jointe est relue à chaque message : plus elle est longue, plus il coûte.
         memory_member_limit=memory_limits["MEMORY_MEMBER_LIMIT"],
