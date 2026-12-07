@@ -17,6 +17,9 @@ class PromptsTest(unittest.TestCase):
                                          max_lines=25)
         self.assertNotIn("{", note)
         self.assertIn("tu peux parler à chacun de ce que tu sais sur les autres", note)
+        # Rika plaçait un élément de la fiche à chaque message : les notes l'aident à comprendre, sans plus.
+        self.assertIn("pas des sujets à placer", note)
+        self.assertNotIn("Sers-toi naturellement", note)
         self.assertNotIn("ne récite jamais", note)  # serveur privé entre amis : plus de fiches tues aux autres
 
     def test_thought_status_asks_for_mood_not_activity(self):
