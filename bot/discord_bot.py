@@ -10,7 +10,7 @@ import logging
 import random
 import re
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
 import discord
@@ -67,6 +67,8 @@ SEND_ERROR = "Je n'ai pas réussi à envoyer ma réponse, renvoie ton message da
 CUT_ERROR = "Je n'ai pas réussi à envoyer la fin de ma réponse, redemande-la-moi si besoin."
 # Messages supprimés retenus (voir forget_deleted) : bien plus que ceux qui peuvent attendre une réponse en même temps.
 DELETED_KEPT = 1000
+EDITED_KEPT = 1000  # de même pour les messages modifiés (voir still_there)
+LINK = re.compile(r"https?://[^\s<>]+")
 
 
 @dataclass
@@ -179,8 +181,7 @@ class PendingMessage:
     extra: str   # ajouté pour Claude seulement : explication du GIF, contenu des fichiers texte joints
     images: list[ImageData]  # images (ou la grille d'un GIF), ou un seul PDF
     image_note: str = ""  # partie de extra qui explique l'image (GIF), gardée avec elle (voir history.KeptImages)
-    files: frozenset[int] = frozenset()  # fichiers joints à l'arrivée du message (identifiants Discord)
-    keep_images: bool = True  # False : un fichier a été retiré du message avant la réponse
+    sources: dict[int, frozenset[str]] = field(default_factory=dict)  # d'où viennent ses images (voir KeptImages)
 
     @property
     def held_size(self) -> int:
@@ -192,6 +193,12 @@ class PendingMessage:
         """Texte envoyé à Claude : les images ou le fichier eux-mêmes remplacent leur repère."""
         line = {key: value for key, value in self.line.items() if key != "attachments"}
         return render_line(line) + self.extra
+
+
+def image_link(message: discord.Message) -> frozenset[str]:
+    """Lien du GIF du sélecteur, ou de l'image partagée par lien, que contient ce message (vide s'il n'y en a pas)."""
+    embed = gif_embed(message.embeds)
+    return frozenset({embed.url}) if embed and embed.url else frozenset()
 
 
 class BotStreaks:
@@ -259,6 +266,7 @@ class ChatBot(commands.Bot):
         self._pending: dict[int, list[PendingMessage]] = {}  # messages en attente de réponse, par salon
         self._preparing: dict[int, set[int]] = {}  # messages dont les pièces jointes se téléchargent, par salon
         self._deleted: set[int] = set()  # derniers messages supprimés, tous salons (voir forget_deleted)
+        self._edited: dict[int, set[str]] = {}  # derniers messages modifiés : fichiers et liens qui leur restent
         self._bot_streaks = BotStreaks()
         self._announced = False
         self.config_error: str | None = None  # salon dédié inutilisable : main.py sort en erreur
@@ -520,13 +528,21 @@ class ChatBot(commands.Bot):
         if message.edited_at is None or message.message_snapshots:
             return
         content = self.message_body(message)
-        files = {a.id for a in message.attachments}
+        # Noté avant tout : le message, ou un autre qui le cite, est peut-être en préparation (voir still_there).
+        media = {str(a.id) for a in message.attachments} | set(LINK.findall(message.content))
+        self._edited[message.id] = media
+        if len(self._edited) > EDITED_KEPT:
+            del self._edited[next(iter(self._edited))]
         for pending in self._pending.get(payload.channel_id, []):
             if pending.message.id == message.id:
                 pending.line["content"] = content
-                pending.keep_images = pending.files <= files
-        if await self.history.edit(payload.channel_id, message.id, content, files):
+        if await self.history.edit(payload.channel_id, message.id, content, media):
             logger.info("Message modifié dans le salon %s : mémoire mise à jour.", payload.channel_id)
+
+    def still_there(self, images: KeptImages) -> bool:
+        """Ces images n'ont pas été retirées de leur message, ni lui supprimé, entre sa lecture et la réponse."""
+        return not any(i in self._deleted or (i in self._edited and images.removed(i, self._edited[i]))
+                       for i in images.sources)
 
     async def on_raw_message_delete(self, payload: discord.RawMessageDeleteEvent) -> None:
         cached = [payload.cached_message] if payload.cached_message else []
@@ -611,7 +627,7 @@ class ChatBot(commands.Bot):
     async def read_main_message(self, message: discord.Message, content: str) -> PendingMessage | None:
         """Télécharge ce qui accompagne un message du salon dédié et le prépare pour Claude, ou renvoie None
         s'il n'y a rien à lire ou si une pièce jointe est refusée (l'auteur a alors été prévenu)."""
-        files = frozenset(a.id for a in message.attachments)
+        files = frozenset(str(a.id) for a in message.attachments)  # avant les téléchargements : l'un peut être retiré
         forward, forward_images, forward_texts = await self.read_forward(message)
         if not (content or message.attachments or message.stickers or forward):
             return None  # sondage, transfert d'un message vide… : rien à lire
@@ -623,11 +639,16 @@ class ChatBot(commands.Bot):
         gif = None if images else await self.read_gif(message)
         if gif:
             images = [gif[0]]
+            files |= image_link(message)
 
         # Les images du message cité ne sont utilisées que si le message n'en contient pas lui-même. Ses fichiers
         # texte se partagent la limite de taille avec ceux du message.
         reply, reply_images, reply_texts = await self.read_reply(
             message, want_images=not (images or forward_images), text_budget=text_budget(message.attachments))
+        sources = {message.id: files}
+        if reply_images and not (images or forward_images):
+            cited = message.reference.resolved  # téléchargé si besoin par read_reply
+            sources = {cited.id: frozenset(str(a.id) for a in cited.attachments) | image_link(cited)}
         images = images or forward_images or reply_images
 
         line: dict = {"id": message.id, "date": self.timestamp(message), "author": author_name(message.author)}
@@ -653,7 +674,7 @@ class ChatBot(commands.Bot):
             extra += quoted_text_prompt(name, text)
         if markers:
             line["attachments"] = markers
-        return PendingMessage(message, line, extra, images, image_note=gif[1] if gif else "", files=files)
+        return PendingMessage(message, line, extra, images, image_note=gif[1] if gif else "", sources=sources)
 
     async def answer_main_channel(self, channel: discord.abc.Messageable, late: Status | None = None) -> None:
         """Répond aux messages en attente du salon dédié : en une fois, ou en plusieurs réponses à la suite
@@ -717,8 +738,9 @@ class ChatBot(commands.Bot):
                     # Les longs blocs de code, envoyés en fichier joint, n'y sont que résumés (voir code_files.py).
                     memory = short_emojis(prepare(answer.text).memory)
                     # Images encore montrées à Claude aux messages suivants. Pas les PDF : bien plus chers à relire.
-                    images = {p.message.id: KeptImages(p.images, p.image_note, p.files) for p in batch
-                              if p.images and p.keep_images and not p.images[0].is_pdf}
+                    images = {p.message.id: KeptImages(p.images, p.image_note, p.sources) for p in batch
+                              if p.images and not p.images[0].is_pdf}
+                    images = {i: kept for i, kept in images.items() if self.still_there(kept)}
                     reply = await self.history.add_exchange(channel.id, lines, memory, answer.web_used, images=images)
                 if (posted := await self.send_answer(kept[-1], answer.text, reply=split)).ids:
                     # Identifiants notés pour retrouver la réponse si elle est supprimée du salon (voir forget_deleted).

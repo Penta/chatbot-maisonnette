@@ -42,11 +42,11 @@ class KeptImagesTest(unittest.IsolatedAsyncioTestCase):
         return ConversationHistory(self.path, max_length)
 
     async def image(self, message_id: int, *pictures: ImageData, note: str = "",
-                    files: frozenset[int] = frozenset(), **extra) -> None:
+                    sources: dict[int, frozenset[str]] | None = None, **extra) -> None:
         self.now += 10
         pictures = list(pictures) or [picture(f"image {message_id}".encode())]
         await self.history.add_exchange(CHANNEL, [line(message_id, images=len(pictures), **extra)], "Joli !",
-                                        images={message_id: KeptImages(pictures, note, files)})
+                                        images={message_id: KeptImages(pictures, note, sources or {})})
 
     def shown(self, history: ConversationHistory | None = None) -> list[int]:
         """Nombre d'images montrées à Claude dans chaque message de l'utilisateur."""
@@ -132,12 +132,31 @@ class KeptImagesTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_forgotten_when_removed_from_its_message(self):
         # Bob enlève sa photo sans supprimer le message : Rika ne doit plus la voir. Corriger une faute ne change rien.
-        await self.image(1, files=frozenset({50, 51}))
-        self.assertTrue(await self.history.edit(CHANNEL, 1, "regarde !", {50, 51}))
+        await self.image(1, sources={1: frozenset({"50", "51"})})
+        self.assertTrue(await self.history.edit(CHANNEL, 1, "regarde !", {"50", "51"}))
         self.assertEqual(self.shown(), [1])
-        self.assertTrue(await self.history.edit(CHANNEL, 1, "regarde !", {50}))
+        self.assertTrue(await self.history.edit(CHANNEL, 1, "regarde !", {"50"}))
         self.assertEqual(self.shown(), [0])
         self.assertIn(IMAGE_MARKER, self.history.get(CHANNEL)[0]["content"])
+
+    async def test_cited_image_forgotten_when_removed(self):
+        # Bob répond à la photo d'Alice, puis Alice l'enlève : elle était gardée avec le message de Bob.
+        await self.image(2, sources={1: frozenset({"50"})})
+        self.assertTrue(await self.history.edit(CHANNEL, 2, "trop beau !", set()))  # Bob corrige son propre message
+        self.assertEqual(self.shown(), [1])
+        self.assertTrue(await self.history.edit(CHANNEL, 1, "", set()))
+        self.assertEqual(self.shown(), [0])
+
+    async def test_failed_answer_does_not_drive_out_the_last_images(self):
+        # Réponse refusée par Discord : son échange est oublié, image comprise. Les images d'avant redeviennent les
+        # dernières, et survivent à une pause.
+        await self.image(1)
+        self.now += 10
+        reply = await self.history.add_exchange(CHANNEL, [line(2, images=1)], "Jamais lu",
+                                                images={2: KeptImages([picture()], "")})
+        await self.history.forget_exchange(CHANNEL, reply)
+        self.now += CACHE_LIFETIME + 1
+        self.assertEqual(self.shown(), [1])
 
     async def test_cited_image_forgotten_with_the_cited_message(self):
         # Bob répond à la photo d'Alice : c'est la photo d'Alice qui est gardée avec le message de Bob.
@@ -173,7 +192,8 @@ class MainChannelTest(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
-        self.bot = bot = mock.Mock(_pending={}, _preparing={}, _deleted=set())
+        self.bot = bot = mock.Mock(_pending={}, _preparing={}, _deleted=set(), _edited={})
+        bot.still_there = lambda images: ChatBot.still_there(bot, images)
         bot.history = ConversationHistory(Path(folder.name) / "history.json", 20)
         bot.held_files = HeldFiles()
         bot.presence_note.return_value = "[ton statut Discord : en ligne]"
@@ -199,18 +219,46 @@ class MainChannelTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(history[0], {"role": "user", "content": first})
 
     async def test_image_removed_before_the_answer_not_kept(self):
-        # Photo enlevée pendant que le message attend : Rika l'a déjà reçue, mais ne la revoit pas ensuite.
-        for files, kept in (({50}, True), (set(), False)):
-            with self.subTest(files=files):
+        # Photo ou lien enlevé pendant que le message se prépare ou attend (il peut aussi venir du message cité, ici 9) :
+        # Rika l'a déjà reçu, mais ne le revoit pas ensuite.
+        link = "https://klipy.com/gifs/non"
+        for source, files, text, kept in ((1, {50}, "regarde !", True), (1, set(), "regarde !", False),
+                                          (9, {50}, "", True), (9, set(), "", False),
+                                          (1, set(), f"tiens {link}", True), (1, set(), "tiens", False)):
+            with self.subTest(source=source, files=files, text=text):
                 await self.bot.history.reset(CHANNEL)
-                pending = self.pending(1, "regarde", [picture()], files=frozenset({50}))
-                self.bot._pending[CHANNEL] = [pending]
-                self.bot.message_body.return_value = "regarde !"
-                edited = mock.Mock(id=1, message_snapshots=[], attachments=[SimpleNamespace(id=i) for i in files])
+                media = link if text.startswith("tiens") else "50"
+                pending = self.pending(1, "regarde", [picture()], sources={source: frozenset({media})})
+                self.bot.message_body.return_value = text
+                edited = mock.Mock(id=source, message_snapshots=[], content=text,
+                                   attachments=[SimpleNamespace(id=i) for i in files])
                 await ChatBot.on_raw_message_edit(self.bot, mock.Mock(channel_id=CHANNEL, message=edited))
                 await self.send(pending)
                 history, _ = await self.send(self.pending(2, "alors ?"))
                 self.assertEqual(not isinstance(history[0]["content"], str), kept)
+
+    async def test_cited_message_deleted_before_the_answer(self):
+        # Bob répond à la photo d'Alice (message 9), qui la supprime pendant que Rika écrit.
+        pending = self.pending(1, "regarde", [picture()], sources={9: frozenset({"50"})})
+        self.bot._deleted.add(9)
+        await self.send(pending)
+        history, _ = await self.send(self.pending(2, "alors ?"))
+        self.assertIsInstance(history[0]["content"], str)
+
+    async def test_source_of_a_cited_image(self):
+        # L'image vient du message d'Alice : c'est lui qui compte si elle la retire, pas celui de Bob.
+        bot = mock.Mock()
+        bot.read_forward = mock.AsyncMock(return_value=(None, [], []))
+        bot.read_gif = mock.AsyncMock(return_value=None)
+        bot.read_reply = mock.AsyncMock(return_value=("en réponse à Alice", [picture()], []))
+        cited = mock.Mock(id=9, attachments=[SimpleNamespace(id=50)], embeds=[])
+        message = mock.Mock(id=1, attachments=[SimpleNamespace(id=60, size=10, filename="a.png",
+                                                               content_type="image/png")], stickers=[])
+        message.author.display_name = message.author.name = "Bob"
+        message.reference.resolved = cited
+        for own, sources in (([], {9: {"50"}}), ([picture()], {1: {"60"}})):
+            bot.read_attachments = mock.AsyncMock(return_value=(own, [], []))
+            self.assertEqual((await ChatBot.read_main_message(bot, message, "trop beau")).sources, sources)
 
     async def test_pdf_not_kept(self):
         pdf = ImageData(PDF_MEDIA_TYPE, b"pdf", name="doc.pdf", pages=10)

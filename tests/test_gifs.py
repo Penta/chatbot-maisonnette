@@ -264,6 +264,7 @@ class ReadGifTest(unittest.IsolatedAsyncioTestCase):
                           "conservé en mémoire]"])
         self.bot.read_reply.assert_awaited_once_with(message, want_images=False, text_budget=mock.ANY)
         self.assertEqual(pending.image_note, pending.extra)  # gardée avec l'image aux messages suivants
+        self.assertEqual(pending.sources, {message.id: frozenset({KLIPY_LINK})})  # oubliée si le lien est retiré
 
     async def test_claude_sees_favorite_gif(self):
         # GIF des favoris : son aperçu arrive aussi après le message, et il est attendu.

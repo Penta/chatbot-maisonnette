@@ -7,7 +7,7 @@ import json
 import logging
 import os
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
@@ -61,8 +61,13 @@ class KeptImages:
     redémarrage, il ne reste que le repère."""
     images: list[ImageData]
     note: str  # explication envoyée avec elles (GIF du sélecteur, voir gifs.gif_prompt), sinon vide
-    files: frozenset[int] = frozenset()  # fichiers joints au message (identifiants Discord), à sa lecture
+    # Message d'où elles viennent (celui-ci, ou celui qu'il cite) : ses fichiers joints et son lien d'image à la lecture.
+    sources: dict[int, frozenset[str]] = field(default_factory=dict)
     since: float = 0  # heure (clock) de leur arrivée dans la mémoire
+
+    def removed(self, message_id: int, media: set[str]) -> bool:
+        """Ce message, modifié, ne contient plus que media : il a perdu un fichier ou un lien d'où viennent les images."""
+        return not self.sources.get(message_id, frozenset()) <= media
 
 
 def images_marker(count: int) -> str:
@@ -237,6 +242,8 @@ class ConversationHistory:
             return
         # La réponse et le message de l'utilisateur qui la précède : la mémoire alterne toujours les deux rôles.
         start = index - 1 if index and messages[index - 1]["role"] == "user" else index
+        # Ses images aussi : passant pour les dernières reçues, elles chasseraient les bonnes (voir _forget_old_images).
+        self._forget_images(channel_id, {line.get("id") for line in messages[start].get("lines", [])})
         del messages[start:index + 1]
         await self._save()
 
@@ -268,24 +275,23 @@ class ConversationHistory:
             self._images.pop(str(channel_id), None)
             await self._save()
 
-    async def edit(self, channel_id: int | str, message_id: int, content: str, files: set[int]) -> bool:
-        """Remplace le texte d'un message modifié sur Discord, et oublie ses images si l'un de ses fichiers joints en a
-        été retiré (files : ceux qui restent). Renvoie True si la mémoire a changé."""
+    async def edit(self, channel_id: int | str, message_id: int, content: str, media: set[str]) -> bool:
+        """Remplace le texte d'un message modifié sur Discord, et oublie ses images si elles en ont été retirées, même
+        gardées avec un message qui le citait (media : fichiers joints et liens qui restent). Renvoie True si la
+        mémoire a changé."""
         if not self._known(channel_id):
             return False
         # Le verrou attend la fin d'une réponse en cours : le message n'est mémorisé qu'après.
         async with self.lock(channel_id):
-            kept = self._images.get(str(channel_id), {}).get(message_id)
-            removed = kept is not None and not kept.files <= files
-            if removed:
-                self._forget_images(channel_id, {message_id})
+            removed = {i for i, kept in self._images.get(str(channel_id), {}).items() if kept.removed(message_id, media)}
+            self._forget_images(channel_id, removed)
             for line in self._lines(channel_id):
                 if line.get("id") == message_id and "content" in line and line["content"] != content:
                     line["content"] = content
                     line["edited"] = True
                     await self._save()
                     return True
-            return removed
+            return bool(removed)
 
     async def delete(self, channel_id: int | str, message_ids: set[int],
                      texts: dict[int, str] | None = None) -> bool:
