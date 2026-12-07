@@ -12,7 +12,7 @@ from unittest import mock
 from bot.attachments import HeldFiles
 from bot.discord_bot import ChatBot, PendingMessage, Posted
 from bot.history import (CACHE_LIFETIME, IMAGE_MARKER, KEPT_IMAGES, KEPT_IMAGES_LIFETIME, KEPT_IMAGES_MAX_BYTES,
-                         WEB_MARKER, ConversationHistory, images_marker)
+                         WEB_MARKER, ConversationHistory, KeptImages, images_marker)
 from bot.media import PDF_MEDIA_TYPE, ImageData, user_content
 
 CHANNEL = 10
@@ -41,11 +41,12 @@ class KeptImagesTest(unittest.IsolatedAsyncioTestCase):
     def load(self, max_length: int = 100) -> ConversationHistory:
         return ConversationHistory(self.path, max_length)
 
-    async def image(self, message_id: int, *pictures: ImageData, note: str = "", **extra) -> None:
+    async def image(self, message_id: int, *pictures: ImageData, note: str = "",
+                    files: frozenset[int] = frozenset(), **extra) -> None:
         self.now += 10
         pictures = list(pictures) or [picture(f"image {message_id}".encode())]
         await self.history.add_exchange(CHANNEL, [line(message_id, images=len(pictures), **extra)], "Joli !",
-                                        images={message_id: (pictures, note)})
+                                        images={message_id: KeptImages(pictures, note, files)})
 
     def shown(self, history: ConversationHistory | None = None) -> list[int]:
         """Nombre d'images montrées à Claude dans chaque message de l'utilisateur."""
@@ -78,7 +79,7 @@ class KeptImagesTest(unittest.IsolatedAsyncioTestCase):
         await self.image(1)
         self.now += 10
         await self.history.add_exchange(CHANNEL, [line(2, images=1), line(3, images=1)], "Jolies !",
-                                        images={2: ([picture()], ""), 3: ([picture()], "")})
+                                        images={2: KeptImages([picture()], ""), 3: KeptImages([picture()], "")})
         await self.history.add_exchange(CHANNEL, [line(4)], "Oui")
         self.assertEqual(self.shown(), [1, 2, 0])
         self.now += CACHE_LIFETIME + 1
@@ -96,7 +97,7 @@ class KeptImagesTest(unittest.IsolatedAsyncioTestCase):
     async def test_large_group_keeps_its_last_messages(self):
         count = KEPT_IMAGES + 5
         await self.history.add_exchange(CHANNEL, [line(i, images=1) for i in range(1, count + 1)], "Oh là !",
-                                        images={i: ([picture()], "") for i in range(1, count + 1)})
+                                        images={i: KeptImages([picture()], "") for i in range(1, count + 1)})
         self.assertEqual(self.shown(), [KEPT_IMAGES])
         self.assertEqual(min(self.history._images[str(CHANNEL)]), 6)
 
@@ -129,6 +130,15 @@ class KeptImagesTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.shown(), [0])
         self.assertFalse(any(self.history._images.values()))
 
+    async def test_forgotten_when_removed_from_its_message(self):
+        # Bob enlève sa photo sans supprimer le message : Rika ne doit plus la voir. Corriger une faute ne change rien.
+        await self.image(1, files=frozenset({50, 51}))
+        self.assertTrue(await self.history.edit(CHANNEL, 1, "regarde !", {50, 51}))
+        self.assertEqual(self.shown(), [1])
+        self.assertTrue(await self.history.edit(CHANNEL, 1, "regarde !", {50}))
+        self.assertEqual(self.shown(), [0])
+        self.assertIn(IMAGE_MARKER, self.history.get(CHANNEL)[0]["content"])
+
     async def test_cited_image_forgotten_with_the_cited_message(self):
         # Bob répond à la photo d'Alice : c'est la photo d'Alice qui est gardée avec le message de Bob.
         await self.image(2, reply_to=1, reply="en réponse à Alice")
@@ -152,7 +162,7 @@ class KeptImagesTest(unittest.IsolatedAsyncioTestCase):
         note = "\n[GIF « Non » envoyé avec le sélecteur de Discord : …]"
         await self.history.add_exchange(
             CHANNEL, [line(1, attachments=["[GIF « Non » : plus conservé]", "[vidéo « a.mp4 »]"])], "Haha", web_used=True,
-            images={1: ([picture()], note)})
+            images={1: KeptImages([picture()], note)})
         self.assertEqual(self.history.get(CHANNEL)[0]["content"][-1]["text"],
                          f"{DATE}, Bob a écrit : regarde{note} [vidéo « a.mp4 »] {WEB_MARKER}")
 
@@ -187,6 +197,20 @@ class MainChannelTest(unittest.IsolatedAsyncioTestCase):
         first = user_content(parts)
         history, _ = await self.send(self.pending(3, "et à gauche ?"))
         self.assertEqual(history[0], {"role": "user", "content": first})
+
+    async def test_image_removed_before_the_answer_not_kept(self):
+        # Photo enlevée pendant que le message attend : Rika l'a déjà reçue, mais ne la revoit pas ensuite.
+        for files, kept in (({50}, True), (set(), False)):
+            with self.subTest(files=files):
+                await self.bot.history.reset(CHANNEL)
+                pending = self.pending(1, "regarde", [picture()], files=frozenset({50}))
+                self.bot._pending[CHANNEL] = [pending]
+                self.bot.message_body.return_value = "regarde !"
+                edited = mock.Mock(id=1, message_snapshots=[], attachments=[SimpleNamespace(id=i) for i in files])
+                await ChatBot.on_raw_message_edit(self.bot, mock.Mock(channel_id=CHANNEL, message=edited))
+                await self.send(pending)
+                history, _ = await self.send(self.pending(2, "alors ?"))
+                self.assertEqual(not isinstance(history[0]["content"], str), kept)
 
     async def test_pdf_not_kept(self):
         pdf = ImageData(PDF_MEDIA_TYPE, b"pdf", name="doc.pdf", pages=10)

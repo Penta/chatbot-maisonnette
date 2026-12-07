@@ -12,7 +12,7 @@ from bot.media import ImageData
 
 
 def attachment(name: str, content_type: str, size: int = 1000) -> SimpleNamespace:
-    return SimpleNamespace(filename=name, content_type=content_type, size=size, read=mock.AsyncMock(return_value=b"x"))
+    return SimpleNamespace(id=1, filename=name, content_type=content_type, size=size, read=mock.AsyncMock(return_value=b"x"))
 
 
 def video(name: str = "clip.mp4") -> SimpleNamespace:

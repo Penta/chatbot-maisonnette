@@ -28,7 +28,7 @@ from .emojis import discord_emojis, emoji_names, short_emojis, usable_emojis
 from .errors import DISCORD_FAILURES
 from .files import write_atomic
 from .gifs import EMBED_WAIT, gif_embed, looks_like_gif_link
-from .history import UNSENT_MARKER, ConversationHistory, render_line
+from .history import UNSENT_MARKER, ConversationHistory, KeptImages, render_line
 from .images import ImageError
 from .media import ImageData, fit_in_request
 from .members import MemberRegistry, with_username
@@ -179,6 +179,8 @@ class PendingMessage:
     extra: str   # ajouté pour Claude seulement : explication du GIF, contenu des fichiers texte joints
     images: list[ImageData]  # images (ou la grille d'un GIF), ou un seul PDF
     image_note: str = ""  # partie de extra qui explique l'image (GIF), gardée avec elle (voir history.KeptImages)
+    files: frozenset[int] = frozenset()  # fichiers joints à l'arrivée du message (identifiants Discord)
+    keep_images: bool = True  # False : un fichier a été retiré du message avant la réponse
 
     @property
     def held_size(self) -> int:
@@ -511,16 +513,19 @@ class ChatBot(commands.Bot):
             await see_user(self.members, user)
 
     async def on_raw_message_edit(self, payload: discord.RawMessageUpdateEvent) -> None:
-        """Message modifié : la mémoire, ou le message s'il attend encore sa réponse, prend le nouveau texte."""
+        """Message modifié : la mémoire, ou le message s'il attend encore sa réponse, prend le nouveau texte. Une image
+        retirée du message n'est plus montrée à Claude aux messages suivants."""
         message = payload.message
         # Aperçu d'un lien qui s'affiche, ou transfert (qui ne se modifie pas) : rien n'a changé.
         if message.edited_at is None or message.message_snapshots:
             return
         content = self.message_body(message)
+        files = {a.id for a in message.attachments}
         for pending in self._pending.get(payload.channel_id, []):
             if pending.message.id == message.id:
                 pending.line["content"] = content
-        if await self.history.edit(payload.channel_id, message.id, content):
+                pending.keep_images = pending.files <= files
+        if await self.history.edit(payload.channel_id, message.id, content, files):
             logger.info("Message modifié dans le salon %s : mémoire mise à jour.", payload.channel_id)
 
     async def on_raw_message_delete(self, payload: discord.RawMessageDeleteEvent) -> None:
@@ -606,6 +611,7 @@ class ChatBot(commands.Bot):
     async def read_main_message(self, message: discord.Message, content: str) -> PendingMessage | None:
         """Télécharge ce qui accompagne un message du salon dédié et le prépare pour Claude, ou renvoie None
         s'il n'y a rien à lire ou si une pièce jointe est refusée (l'auteur a alors été prévenu)."""
+        files = frozenset(a.id for a in message.attachments)
         forward, forward_images, forward_texts = await self.read_forward(message)
         if not (content or message.attachments or message.stickers or forward):
             return None  # sondage, transfert d'un message vide… : rien à lire
@@ -647,7 +653,7 @@ class ChatBot(commands.Bot):
             extra += quoted_text_prompt(name, text)
         if markers:
             line["attachments"] = markers
-        return PendingMessage(message, line, extra, images, image_note=gif[1] if gif else "")
+        return PendingMessage(message, line, extra, images, image_note=gif[1] if gif else "", files=files)
 
     async def answer_main_channel(self, channel: discord.abc.Messageable, late: Status | None = None) -> None:
         """Répond aux messages en attente du salon dédié : en une fois, ou en plusieurs réponses à la suite
@@ -711,8 +717,8 @@ class ChatBot(commands.Bot):
                     # Les longs blocs de code, envoyés en fichier joint, n'y sont que résumés (voir code_files.py).
                     memory = short_emojis(prepare(answer.text).memory)
                     # Images encore montrées à Claude aux messages suivants. Pas les PDF : bien plus chers à relire.
-                    images = {p.message.id: (p.images, p.image_note) for p in batch
-                              if p.images and not p.images[0].is_pdf}
+                    images = {p.message.id: KeptImages(p.images, p.image_note, p.files) for p in batch
+                              if p.images and p.keep_images and not p.images[0].is_pdf}
                     reply = await self.history.add_exchange(channel.id, lines, memory, answer.web_used, images=images)
                 if (posted := await self.send_answer(kept[-1], answer.text, reply=split)).ids:
                     # Identifiants notés pour retrouver la réponse si elle est supprimée du salon (voir forget_deleted).

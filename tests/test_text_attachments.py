@@ -12,7 +12,7 @@ from bot.text_files import TextFileError
 
 def text_file(name: str, content: str, size: int | None = None) -> SimpleNamespace:
     data = content.encode("utf-8")
-    return SimpleNamespace(filename=name, content_type="text/plain", size=len(data) if size is None else size,
+    return SimpleNamespace(id=1, filename=name, content_type="text/plain", size=len(data) if size is None else size,
                            read=mock.AsyncMock(return_value=data))
 
 

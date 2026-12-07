@@ -114,7 +114,7 @@ class ExchangeTest(HistoryTestCase):
                                    "Il pleut.", web_used=True)
         await history.add_exchange(42, [{"id": 3, "date": DATE, "author": "Alice", "forward": "de #général : coucou"}],
                                    "Merci")
-        await history.edit(CHANNEL, 1, "Salut à tous")
+        await history.edit(CHANNEL, 1, "Salut à tous", set())
         await history.delete(CHANNEL, {2})
 
         reloaded = self.load()
@@ -241,34 +241,34 @@ class EditTest(HistoryTestCase):
         await self.history.add_exchange(CHANNEL, [line(1, "Salut"), line(2, "Ça va ?")], "Oui !")
 
     async def test_edited_message(self):
-        self.assertTrue(await self.history.edit(CHANNEL, 1, "Salut à tous"))
+        self.assertTrue(await self.history.edit(CHANNEL, 1, "Salut à tous", set()))
         expected = f"{said('Salut à tous')} {EDITED_MARKER}\n{said('Ça va ?')}"
         self.assertEqual(self.history.get(CHANNEL)[0]["content"], expected)
         self.assertEqual(self.load().get(CHANNEL)[0]["content"], expected)  # sauvegardé
 
     async def test_same_text_not_marked(self):
         # Le texte n'a pas changé (une pièce jointe retirée, par exemple) : rien n'est marqué.
-        self.assertFalse(await self.history.edit(CHANNEL, 1, "Salut"))
+        self.assertFalse(await self.history.edit(CHANNEL, 1, "Salut", set()))
         self.assertNotIn(EDITED_MARKER, self.history.get(CHANNEL)[0]["content"])
 
     async def test_unknown_message(self):
         before = self.path.read_bytes()
-        self.assertFalse(await self.history.edit(CHANNEL, 999, "nouveau"))
+        self.assertFalse(await self.history.edit(CHANNEL, 999, "nouveau", set()))
         self.assertEqual(self.path.read_bytes(), before)
 
     async def test_unknown_channel(self):
-        self.assertFalse(await self.history.edit(456, 1, "nouveau"))
+        self.assertFalse(await self.history.edit(456, 1, "nouveau", set()))
         self.assertEqual(self.history.get(456), [])
 
     async def test_deleted_message_not_edited(self):
         await self.history.delete(CHANNEL, {1})
-        self.assertFalse(await self.history.edit(CHANNEL, 1, "revenu"))
+        self.assertFalse(await self.history.edit(CHANNEL, 1, "revenu", set()))
         self.assertNotIn("revenu", self.history.get(CHANNEL)[0]["content"])
 
     async def test_forward_not_edited(self):
         await self.history.add_exchange(CHANNEL, [{"id": 3, "date": DATE, "author": "Bob", "forward": "de #a : b"}],
                                         "Vu")
-        self.assertFalse(await self.history.edit(CHANNEL, 3, "texte"))
+        self.assertFalse(await self.history.edit(CHANNEL, 3, "texte", set()))
 
 
 class DeleteTest(HistoryTestCase):

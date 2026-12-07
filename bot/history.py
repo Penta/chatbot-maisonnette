@@ -61,7 +61,8 @@ class KeptImages:
     redémarrage, il ne reste que le repère."""
     images: list[ImageData]
     note: str  # explication envoyée avec elles (GIF du sélecteur, voir gifs.gif_prompt), sinon vide
-    since: float  # heure (clock) de leur arrivée dans la mémoire
+    files: frozenset[int] = frozenset()  # fichiers joints au message (identifiants Discord), à sa lecture
+    since: float = 0  # heure (clock) de leur arrivée dans la mémoire
 
 
 def images_marker(count: int) -> str:
@@ -191,13 +192,12 @@ class ConversationHistory:
 
     async def add_exchange(self, channel_id: int | str, lines: list[dict], assistant_text: str,
                            web_used: bool = False, reply_ids: list[int] | None = None,
-                           images: dict[int, tuple[list[ImageData], str]] | None = None) -> dict:
+                           images: dict[int, KeptImages] | None = None) -> dict:
         """Ajoute un échange complet (lignes de l'utilisateur + réponse) puis sauvegarde.
 
         reply_ids : identifiants des messages Discord de la réponse, si elle est déjà envoyée. Sinon, les donner
         ensuite à set_reply_ids avec l'entrée de la réponse, que cette méthode renvoie.
-        images : par message, dans l'ordre, ses images et leur explication (voir KeptImages). Leur repère est le
-        premier de ses « attachments »."""
+        images : par message, dans l'ordre, ses images à garder. Leur repère est le premier de ses « attachments »."""
         key = str(channel_id)
         messages = self._data.setdefault(key, [])
         user: dict = {"role": "user", "lines": lines}
@@ -268,19 +268,24 @@ class ConversationHistory:
             self._images.pop(str(channel_id), None)
             await self._save()
 
-    async def edit(self, channel_id: int | str, message_id: int, content: str) -> bool:
-        """Remplace le texte d'un message modifié sur Discord. Renvoie True s'il était mémorisé."""
+    async def edit(self, channel_id: int | str, message_id: int, content: str, files: set[int]) -> bool:
+        """Remplace le texte d'un message modifié sur Discord, et oublie ses images si l'un de ses fichiers joints en a
+        été retiré (files : ceux qui restent). Renvoie True si la mémoire a changé."""
         if not self._known(channel_id):
             return False
         # Le verrou attend la fin d'une réponse en cours : le message n'est mémorisé qu'après.
         async with self.lock(channel_id):
+            kept = self._images.get(str(channel_id), {}).get(message_id)
+            removed = kept is not None and not kept.files <= files
+            if removed:
+                self._forget_images(channel_id, {message_id})
             for line in self._lines(channel_id):
                 if line.get("id") == message_id and "content" in line and line["content"] != content:
                     line["content"] = content
                     line["edited"] = True
                     await self._save()
                     return True
-        return False
+            return removed
 
     async def delete(self, channel_id: int | str, message_ids: set[int],
                      texts: dict[int, str] | None = None) -> bool:
@@ -381,13 +386,14 @@ class ConversationHistory:
             if entry["role"] == "user":
                 yield from entry["lines"]
 
-    def _keep_images(self, key: str, images: dict[int, tuple[list[ImageData], str]]) -> None:
+    def _keep_images(self, key: str, images: dict[int, KeptImages]) -> None:
         """Ajoute les images d'un échange à celles montrées à Claude. S'il y en a trop, toutes les précédentes partent
         d'un coup : une par une, chaque nouvelle image ferait réécrire le cache."""
         kept = self._images.setdefault(key, {})
         now = self.clock()
-        for message_id, (pictures, note) in images.items():
-            kept[message_id] = KeptImages(pictures, note, now)
+        for message_id, new in images.items():
+            new.since = now
+            kept[message_id] = new
 
         def too_many() -> bool:
             pictures = [image for k in kept.values() for image in k.images]
