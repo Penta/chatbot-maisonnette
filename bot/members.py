@@ -134,14 +134,14 @@ class MemberRegistry:
         except (ValueError, OSError) as exc:  # JSON invalide, mauvais encodage ou structure inattendue
             self.broken = str(exc)
             logger.error("Registre des membres illisible (%s) : mémoire des membres coupée jusqu'à sa "
-                         "réparation. Corrige %s puis redémarre le bot ; le supprimer repartirait de zéro, "
-                         "en désactivant la mémoire de tous ceux qui l'avaient activée.", exc, self.file_path)
+                         "réparation. Corrige %s puis redémarre le bot ; le supprimer oublierait les choix de "
+                         "chacun : la mémoire suivrait MEMORY_DEFAULT pour tous.", exc, self.file_path)
             return {}
-        if version == 2:
-            self._remove_old_files(data)
+        if version == 2 and not self._remove_old_files(data):
+            self._version = 2  # refait au prochain démarrage ; d'ici là, rien n'est noté dans une fiche à effacer
+        elif version != FILE_VERSION:
+            self._unchosen(data)
         if version != FILE_VERSION:
-            if not self._unchosen(data):
-                self._version = min(self._version, version)  # conversion retentée au prochain démarrage
             try:
                 write_atomic(self.file_path, json.dumps({"version": self._version, "members": data},
                                                         ensure_ascii=False, indent=2))
@@ -149,12 +149,13 @@ class MemberRegistry:
                 logger.error("Impossible de sauvegarder le registre des membres : %s", exc)
         return data
 
-    def _unchosen(self, data: dict[str, dict]) -> bool:
+    def _unchosen(self, data: dict[str, dict]) -> None:
         """Passage à la version 4, une seule fois : « memory » faux voulait dire « pas activée », sans dire si
         le membre l'avait désactivée lui-même ou n'avait rien choisi. Seul le premier cas laisse une trace : la
         date de sa fiche dans EDITS_FILE (voir MemoryStore.forget). Les autres n'ont rien choisi, et suivent
-        désormais MEMORY_DEFAULT. Fichier des dates illisible : dans le doute, personne n'est changé, et la
-        conversion est retentée au démarrage suivant (renvoie False).
+        désormais MEMORY_DEFAULT. Fichier des dates illisible : dans le doute, personne n'est changé. Sans nouvel
+        essai au démarrage suivant : la première modification avec /memoire remplace ce fichier, sans les
+        anciennes dates (voir MemoryStore._load_edits), et ceux qui ont dit non seraient pris pour sans choix.
 
         Limite : la 5.10 (mémoire activée par défaut, à désactiver soi-même) ne datait rien. Un membre qui l'avait
         désactivée alors est pris pour un membre sans choix : .env.exemple et le README le signalent à
@@ -167,9 +168,10 @@ class MemberRegistry:
         except FileNotFoundError:
             edits = {}
         except (OSError, ValueError) as exc:
-            logger.warning("Registre des membres : %s illisible (%s). Ceux qui n'ont pas activé la mémoire la "
-                           "gardent désactivée ; nouvel essai au prochain démarrage.", EDITS_FILE, exc)
-            return False
+            logger.warning("Registre des membres : %s illisible (%s), impossible de savoir qui a désactivé la "
+                           "mémoire. Elle reste désactivée pour tous ceux qui ne l'ont pas activée, même avec "
+                           "MEMORY_DEFAULT=on : à eux de l'activer avec /memoire.", EDITS_FILE, exc)
+            return
         chose = {match.group(1) for name in edits if (match := _EDITED_MEMBER.match(str(name)))}
         unchosen = [key for key, entry in data.items() if entry["memory"] is False and key not in chose]
         for key in unchosen:
@@ -177,28 +179,30 @@ class MemberRegistry:
         logger.info("Registre des membres : %d membre(s) sans choix pour la mémoire, qui suivent désormais "
                     "MEMORY_DEFAULT ; %d l'ont désactivée eux-mêmes.", len(unchosen),
                     sum(1 for entry in data.values() if entry["memory"] is False))
-        return True
 
-    def _remove_old_files(self, data: dict[str, dict]) -> None:
+    def _remove_old_files(self, data: dict[str, dict]) -> bool:
         """Passage à la version 3, une seule fois : efface les fiches écrites avant la 5.11 (mémoire alors
         activée par défaut) sur les membres qui ne l'ont pas activée depuis. Rika ne s'en servait plus, et
         personne ne pouvait les lire. Fait à la conversion seulement : un registre perdu ou illisible, où
-        plus personne n'a activé la mémoire, n'efface jamais les fiches."""
+        plus personne n'a activé la mémoire, n'efface jamais les fiches.
+
+        Renvoie False si une fiche n'a pas pu être effacée : à refaire. Un membre sans choix (None) est arrivé depuis
+        ce premier essai : sa fiche, permise par MEMORY_DEFAULT, n'est pas ancienne."""
         directory = self.file_path.parent / "membres"
         removed = 0
         for path in sorted(directory.glob("*.md")) if directory.is_dir() else []:
             entry = data.get(path.stem)
-            if not path.stem.isdigit() or (entry is not None and entry["memory"] is True):
+            if not path.stem.isdigit() or (entry is not None and entry["memory"] is not False):
                 continue
             try:
                 path.unlink()
                 removed += 1
-            except OSError as exc:  # refait au prochain démarrage : le registre reste en version 2
+            except OSError as exc:
                 logger.error("Impossible d'effacer l'ancienne fiche %s : %s", path, exc)
-                self._version = 2
-                return
+                return False
         logger.info("Registre des membres : %d ancienne(s) fiche(s) effacée(s), sur des membres qui n'ont "
                     "pas activé la mémoire.", removed)
+        return True
 
     @staticmethod
     def _sanitize(key: str, value) -> dict:

@@ -202,19 +202,17 @@ class UnchosenConversionTest(unittest.TestCase):
             registry = MemberRegistry(self.path)
         self.assertEqual([registry.memory_enabled(i) for i in ("1", "2", "3")], [True, False, False])
 
-    def test_unreadable_dates_file_retried(self):
-        # Dans le doute, personne n'est changé, et la conversion est retentée au démarrage suivant.
-        self.edits.write_text("{pas du json", encoding="utf-8")
+    def test_unreadable_dates_file_activates_nobody(self):
+        # Le membre 3 avait désactivé la mémoire, mais sa date est perdue : dans le doute, personne n'est changé.
+        self.edits.write_text('{"membres/3.md": "01/12', encoding="utf-8")
         with self.assertLogs("chatbot.members", "WARNING"):
             registry = MemberRegistry(self.path, default_memory=True)
-        self.assertFalse(registry.memory_enabled("2"))
-        asyncio.run(registry.see(4, "alice", "Alice"))  # une sauvegarde entre-temps ne perd pas la conversion
-        self.assertEqual(self.saved()["version"], 3)
-        self.edits.write_text("{}", encoding="utf-8")
-        with self.assertLogs("chatbot.members", "INFO"):
-            registry = MemberRegistry(self.path, default_memory=True)
-        self.assertTrue(registry.memory_enabled("2"))
-        self.assertTrue(registry.memory_enabled("4"))
+        self.assertEqual([registry.memory_enabled(i) for i in ("1", "2", "3")], [True, False, False])
+        # La première modification avec /memoire remplace le fichier illisible, sans les anciennes dates : retentée
+        # au démarrage suivant, la conversion réactiverait la mémoire du membre 3.
+        self.edits.write_text(json.dumps({"membres/1.md": "07/12/2026 10:00"}), encoding="utf-8")
+        registry = MemberRegistry(self.path, default_memory=True)
+        self.assertEqual([registry.memory_enabled(i) for i in ("1", "2", "3")], [True, False, False])
         self.assertEqual(self.saved()["version"], FILE_VERSION)
 
 
@@ -285,6 +283,21 @@ class OldFilesRemovalTest(unittest.TestCase):
         MemberRegistry(self.path)
         self.assertEqual(self.remaining(), [])
         self.assertEqual(json.loads(self.path.read_text(encoding="utf-8"))["version"], FILE_VERSION)
+
+    def test_recent_notes_survive_a_retried_removal(self):
+        # MEMORY_DEFAULT=on, et une ancienne fiche impossible à effacer : au démarrage suivant, seules les anciennes
+        # fiches sont effacées, pas celle d'Alice, arrivée depuis et dont la mémoire est activée par défaut.
+        with mock.patch("pathlib.Path.unlink", side_effect=OSError("droits")), \
+                self.assertLogs("chatbot.members", "ERROR"):
+            self.load(2, {"2": {**ENTRY, "memory": False}}, ["2.md"])
+            registry = MemberRegistry(self.path, default_memory=True)
+        self.assertFalse(registry.memory_enabled("2"))  # rien n'est noté dans une fiche à effacer
+        asyncio.run(registry.see(222, "alice", "Alice"))
+        self.assertTrue(registry.memory_enabled("222"))
+        (self.files / "222.md").write_text("aime le thé", encoding="utf-8")
+        registry = MemberRegistry(self.path, default_memory=True)
+        self.assertEqual(self.remaining(), ["222.md"])
+        self.assertTrue(registry.memory_enabled("2"))  # conversion terminée : il suit MEMORY_DEFAULT
 
 
 if __name__ == "__main__":
