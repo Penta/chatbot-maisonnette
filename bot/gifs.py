@@ -17,7 +17,7 @@ import aiohttp
 import discord
 from PIL import Image
 
-from .images import IMAGE_EXTENSIONS, MAX_PIXELS, ImageError, prepare_image
+from .images import IMAGE_EXTENSIONS, ImageError, prepare_image
 from .media import ImageData
 
 logger = logging.getLogger("chatbot.discord")
@@ -32,6 +32,10 @@ GIF_MAX_BYTES = 10_000_000
 ANIMATION_FORMATS = ("GIF", "WEBP", "PNG")
 # Au-delà, l'animation n'est pas parcourue (décoder des milliers d'images bloquerait le bot) : première image.
 GIF_MAX_TOTAL_PIXELS = 300_000_000
+# Taille de chaque image d'une animation : Pillow en garde plusieurs copies en mémoire pour passer de l'une à
+# l'autre, là où une image fixe n'en demande qu'une (40 millions de pixels : plus de 700 Mo, de quoi faire tomber
+# un bot limité à 512 Mo). Au-delà : première image.
+GIF_MAX_FRAME_PIXELS = 10_000_000
 DOWNLOAD_TIMEOUT = 30
 # Sites dont l'aperçu est téléchargé chez eux, animé. La copie que Discord en garde (proxy_url) n'a plus que
 # la première image, mais elle seule est prise ailleurs : le bot ne télécharge rien depuis un site inconnu.
@@ -165,11 +169,21 @@ def prepare_gif(data: bytes) -> tuple[ImageData, int]:
         raise ImageError("GIF illisible.") from exc
 
 
+def _cell(img: Image.Image) -> Image.Image:
+    """Image affichée en ce moment par l'animation, réduite à une case de la grille, transparence sur fond blanc.
+    À part : ses copies en grand sont libérées avant de passer à l'image suivante."""
+    frame = img.convert("RGBA")
+    background = Image.new("RGB", frame.size, "white")
+    background.paste(frame, mask=frame.getchannel("A"))
+    background.thumbnail((CELL_SIZE, CELL_SIZE), Image.Resampling.LANCZOS)
+    return background
+
+
 def _prepare_gif(data: bytes) -> tuple[ImageData, int]:
     img = Image.open(io.BytesIO(data))
     count = frame_count(img)
     pixels = img.width * img.height
-    if count < 2 or pixels > MAX_PIXELS or pixels * count > GIF_MAX_TOTAL_PIXELS:
+    if count < 2 or pixels > GIF_MAX_FRAME_PIXELS or pixels * count > GIF_MAX_TOTAL_PIXELS:
         return prepare_image(data), 1
 
     shown = min(GIF_FRAMES, count)
@@ -177,11 +191,7 @@ def _prepare_gif(data: bytes) -> tuple[ImageData, int]:
     frames = []
     for index in indexes:
         img.seek(index)
-        frame = img.convert("RGBA")
-        background = Image.new("RGB", frame.size, "white")  # transparence : fond blanc
-        background.paste(frame, mask=frame.getchannel("A"))
-        background.thumbnail((CELL_SIZE, CELL_SIZE), Image.Resampling.LANCZOS)
-        frames.append(background)
+        frames.append(_cell(img))
 
     columns = min(GRID_COLUMNS, shown)
     rows = -(-shown // columns)

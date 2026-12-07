@@ -185,6 +185,14 @@ class PrepareGifTest(unittest.TestCase):
             image, shown = prepare_gif(animation(20))
         self.assertEqual(shown, 1)
 
+    def test_very_large_frames_not_played(self):
+        # 4 images de 4000 × 4000 dans un fichier minuscule : les parcourir prendrait plus de 300 Mo de mémoire.
+        with mock.patch.object(gifs, "_cell") as cell:
+            image, shown = prepare_gif(animation(4, "GIF", size=(4000, 4000)))
+        self.assertEqual(shown, 1)
+        cell.assert_not_called()
+        self.assertEqual(max(Image.open(io.BytesIO(image.data)).size), images.MAX_DIMENSION)
+
 
 class DownloadGifTest(unittest.IsolatedAsyncioTestCase):
     """Téléchargement réel, depuis un petit serveur local qui envoie le fichier en plusieurs morceaux."""
