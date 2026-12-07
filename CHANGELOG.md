@@ -8,6 +8,10 @@ Les versions les plus récentes sont en haut. Chaque entrée commence par un ré
 
 ## Version 5.19
 
+*Publiée le 7 décembre 2026*
+
+> **En bref :** des images dont on peut reparler sans les citer, une mémoire des membres pensée pour un serveur entre amis, et des messages transférés lus en entier.
+
 ### Changements
 
 - **Rika peut utiliser Fable 5.2**, le modèle le plus capable d'Anthropic, avec son coût estimé dans le journal. Pour l'activer : `CLAUDE_MODEL=claude-fable-5-2`.
