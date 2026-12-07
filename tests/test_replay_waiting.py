@@ -10,8 +10,8 @@ from unittest import mock
 import aiohttp
 import discord
 
-from bot.discord_bot import ChatBot
-from bot.history import ConversationHistory
+from bot.discord_bot import ChatBot, Posted
+from bot.history import UNSENT_MARKER, ConversationHistory
 
 CHANNEL_ID = 10
 
@@ -115,6 +115,18 @@ class ReplayWaitingTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.remembered(), ["réponse à (1,)"])
         self.assertEqual([call.args[0].id for call in self.bot.on_message.await_args_list], [2])
         self.assertEqual(self.saved(), [])
+
+    async def test_cut_answer_replayed(self):
+        # Arrêt entre deux morceaux d'une longue réponse : le premier est parti, mais ni la suite ni l'avertissement.
+        # Le message est repris, et Rika oublie ce début pour répondre en entier.
+        await self.exchange(0, reply_ids=[100])
+        reply = await self.bot.history.add_exchange(CHANNEL_ID, [{"id": 1, "date": "07/12/2026 10:00", "author": "Bob",
+                                                                  "content": "raconte"}], "Le début et la fin")
+        await self.bot.history.set_reply_ids(reply, [101], Posted([101], "Le début").cut_memory)
+        self.assertIn(UNSENT_MARKER, self.remembered()[-1])
+        await ChatBot.replay_waiting(self.bot)
+        self.assertEqual(self.remembered(), ["réponse à (0,)"])
+        self.assertEqual([call.args[0].id for call in self.bot.on_message.await_args_list], [1, 2])
 
     async def test_only_answered_messages_leave_the_file(self):
         await self.exchange(1, 2, reply_ids=[100])

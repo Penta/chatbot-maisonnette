@@ -208,9 +208,9 @@ class ConversationHistory:
 
     async def resume(self, channel_id: int | str, message_ids: set[int]) -> set[int]:
         """Au démarrage, avant de reprendre ces messages restés dans le fichier d'attente : un échange est gardé avant
-        l'envoi de sa réponse, que l'arrêt du bot a pu empêcher. Sans identifiants, la réponse n'est pas partie (ou pas
-        en entier) : l'échange est retiré, sinon le bot croirait avoir déjà répondu. Renvoie les messages dont la
-        réponse, elle, est bien partie : ils ne sont pas à reprendre."""
+        l'envoi de sa réponse, que l'arrêt du bot a pu empêcher. Sans identifiants, ou coupée en route (UNSENT_MARKER),
+        la réponse n'est pas partie en entier : l'échange est retiré, et le bot répondra de nouveau, sans croire
+        l'avoir déjà fait. Renvoie les messages dont la réponse est partie en entier : ils ne sont pas à reprendre."""
         messages = self._data.get(str(channel_id), [])
         answered: set[int] = set()
         unsent = []
@@ -218,7 +218,7 @@ class ConversationHistory:
             if user["role"] != "user" or reply["role"] != "assistant":
                 continue
             if found := message_ids & {line.get("id") for line in user["lines"]}:
-                if reply.get("ids"):
+                if reply.get("ids") and not reply["content"].endswith(UNSENT_MARKER):
                     answered |= found
                 else:
                     unsent.append(reply)
