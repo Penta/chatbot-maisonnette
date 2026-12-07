@@ -254,6 +254,16 @@ class PrepareImageTest(unittest.TestCase):
         with mock.patch.object(images, "MAX_JPEG_PIXELS", 1000), self.assertRaises(ImageError):
             prepare_image(encode(img, "JPEG"))
 
+    def test_large_webp_refused(self):
+        # 4100 × 4100, fixe ou animé : le décodeur WebP prendrait plus de 300 Mo, contre 100 pour un PNG.
+        img = Image.new("RGB", (4100, 4100), "green")
+        animated = encode(img, "WEBP", save_all=True, append_images=[Image.new("RGB", img.size, "red")])
+        for data in (encode(img, "WEBP"), animated):
+            with self.assertRaises(ImageError) as ctx:
+                attachments.prepare_attached_image(data)
+            self.assertIn("beaucoup trop grande", ctx.exception.user_message)
+        self.assertEqual(opened(prepare_image(encode(img, "PNG")).data).size, (MAX_DIMENSION, MAX_DIMENSION))
+
     def test_jpeg_decoded_small(self):
         # Panorama : réduit au décodage d'après son grand côté, pas son petit.
         decoded_sizes = []

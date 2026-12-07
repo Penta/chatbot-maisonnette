@@ -21,6 +21,9 @@ API_MAX_BYTES = 3_750_000
 # de pixels, qui saturent la mémoire une fois décodés. Refusées dès la lecture de l'en-tête,
 # avant tout décodage (Pillow, lui, ne refuse qu'au double de sa limite et avertit seulement entre les deux).
 MAX_PIXELS = 40_000_000
+# WebP, fixe ou animé : son décodeur garde plusieurs copies de l'image en mémoire, jusqu'à 18 octets par pixel
+# (40 millions de pixels : plus de 700 Mo, de quoi faire tomber un bot limité à 512 Mo).
+MAX_WEBP_PIXELS = 16_000_000
 # JPEG classique (non progressif) : décodé directement en petit, il coûte peu même très grand
 # (photos de 50 à 108 Mpx des téléphones récents). Un JPEG progressif, lui, est gardé en entier.
 MAX_JPEG_PIXELS = 120_000_000
@@ -58,7 +61,8 @@ def prepare_image(data: bytes) -> ImageData:
         img = Image.open(io.BytesIO(data))  # ne lit que l'en-tête
         fmt = (img.format or "").upper()
         baseline_jpeg = fmt in ("JPEG", "MPO") and not img.info.get("progressive")
-        if img.width * img.height > (MAX_JPEG_PIXELS if baseline_jpeg else MAX_PIXELS):
+        max_pixels = MAX_JPEG_PIXELS if baseline_jpeg else MAX_WEBP_PIXELS if fmt == "WEBP" else MAX_PIXELS
+        if img.width * img.height > max_pixels:
             raise Image.DecompressionBombError
         as_is = fmt in _DIRECT_FORMATS and len(data) <= API_MAX_BYTES and max(img.size) <= MAX_DIMENSION
         original_size, original_dims = len(data), img.size
