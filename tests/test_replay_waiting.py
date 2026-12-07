@@ -11,6 +11,7 @@ import aiohttp
 import discord
 
 from bot.discord_bot import ChatBot
+from bot.history import ConversationHistory
 
 CHANNEL_ID = 10
 
@@ -23,6 +24,7 @@ def fake_bot(waiting_file: Path) -> mock.Mock:
     bot._save_waiting = lambda: ChatBot._save_waiting(bot)
     bot.remember_waiting = lambda message: ChatBot.remember_waiting(bot, message)
     bot.on_message = mock.AsyncMock()
+    bot.history = ConversationHistory(waiting_file.parent / "history.json", 10)
     return bot
 
 
@@ -85,6 +87,40 @@ class ReplayWaitingTest(unittest.IsolatedAsyncioTestCase):
         self.bot.on_message.reset_mock()
         await ChatBot.replay_waiting(self.bot)
         self.bot.on_message.assert_not_awaited()
+
+    async def exchange(self, *message_ids: int, reply_ids: list[int] | None = None) -> None:
+        """Échange gardé dans la mémoire avant l'arrêt du bot ; sans reply_ids, sa réponse n'est pas partie."""
+        lines = [{"id": i, "date": "07/12/2026 10:00", "author": "Bob", "content": f"question {i}"}
+                 for i in message_ids]
+        await self.bot.history.add_exchange(CHANNEL_ID, lines, f"réponse à {message_ids}", reply_ids=reply_ids)
+
+    def remembered(self) -> list[str]:
+        """Réponses dont Rika se souvient, relues sur le disque."""
+        history = ConversationHistory(self.file.parent / "history.json", 10)
+        return [m["content"] for m in history.get(CHANNEL_ID) if m["role"] == "assistant"]
+
+    async def test_unsent_answer_forgotten_before_replay(self):
+        # Arrêt du bot pendant l'envoi : la réponse était déjà dans la mémoire, mais personne ne l'a lue. Rika doit
+        # répondre aux messages repris sans croire l'avoir déjà fait.
+        await self.exchange(0, reply_ids=[100])
+        await self.exchange(1, 2)
+        await ChatBot.replay_waiting(self.bot)
+        self.assertEqual(self.remembered(), ["réponse à (0,)"])
+        self.assertEqual([call.args[0].id for call in self.bot.on_message.await_args_list], [1, 2])
+
+    async def test_answered_message_not_replayed(self):
+        # Arrêt juste après l'envoi, avant que le message quitte le fichier d'attente : il a déjà sa réponse.
+        await self.exchange(1, reply_ids=[100])
+        await ChatBot.replay_waiting(self.bot)
+        self.assertEqual(self.remembered(), ["réponse à (1,)"])
+        self.assertEqual([call.args[0].id for call in self.bot.on_message.await_args_list], [2])
+        self.assertEqual(self.saved(), [])
+
+    async def test_only_answered_messages_leave_the_file(self):
+        await self.exchange(1, 2, reply_ids=[100])
+        await ChatBot.replay_waiting(self.bot)
+        self.bot.on_message.assert_not_awaited()
+        self.assertEqual(self.saved(), [])
 
     def test_missing_file_ignored(self):
         self.file.unlink()

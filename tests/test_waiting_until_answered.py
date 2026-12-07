@@ -49,6 +49,7 @@ class WaitingTestCase(unittest.IsolatedAsyncioTestCase):
         bot.history.add_exchange = mock.AsyncMock()
         bot.history.set_reply_ids = mock.AsyncMock()
         bot.history.forget_exchange = mock.AsyncMock()
+        bot.history.resume = mock.AsyncMock(return_value=set())
         bot.presence_note.return_value = None
         bot.member_notes = mock.AsyncMock(return_value="")
         bot.claude.ask = mock.AsyncMock(return_value=mock.Mock(text="Réponse", web_used=False))

@@ -1065,6 +1065,14 @@ class ChatBot(commands.Bot):
         keys, self._to_replay = self._to_replay, set()
         if not keys:
             return
+        for channel_id in {channel_id for channel_id, _ in keys}:
+            answered = await self.history.resume(channel_id, {m for c, m in keys if c == channel_id})
+            if answered:
+                logger.info("%d message(s) du salon %s déjà répondu(s) avant l'arrêt : pas repris.", len(answered),
+                            channel_id)
+                done = {(channel_id, message_id) for message_id in answered}
+                keys -= done
+                self._waiting -= done
         messages = []
         unread = set()  # Discord en panne, réseau coupé : pas une raison de les perdre
         for channel_id, message_id in sorted(keys):

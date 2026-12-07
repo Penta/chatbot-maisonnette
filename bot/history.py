@@ -206,6 +206,26 @@ class ConversationHistory:
         del messages[start:index + 1]
         await self._save()
 
+    async def resume(self, channel_id: int | str, message_ids: set[int]) -> set[int]:
+        """Au démarrage, avant de reprendre ces messages restés dans le fichier d'attente : un échange est gardé avant
+        l'envoi de sa réponse, que l'arrêt du bot a pu empêcher. Sans identifiants, la réponse n'est pas partie (ou pas
+        en entier) : l'échange est retiré, sinon le bot croirait avoir déjà répondu. Renvoie les messages dont la
+        réponse, elle, est bien partie : ils ne sont pas à reprendre."""
+        messages = self._data.get(str(channel_id), [])
+        answered: set[int] = set()
+        unsent = []
+        for user, reply in zip(messages, messages[1:]):
+            if user["role"] != "user" or reply["role"] != "assistant":
+                continue
+            if found := message_ids & {line.get("id") for line in user["lines"]}:
+                if reply.get("ids"):
+                    answered |= found
+                else:
+                    unsent.append(reply)
+        for reply in unsent:
+            await self.forget_exchange(channel_id, reply)
+        return answered
+
     async def reset(self, channel_id: int | str) -> None:
         """Vide la mémoire du salon, après la fin d'une éventuelle réponse en cours."""
         # Sans le verrou, une réponse en cours réécrirait son échange juste après le reset.
