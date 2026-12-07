@@ -23,6 +23,7 @@ Les versions les plus récentes sont en haut. Chaque entrée commence par un ré
 - **Rika voit en entier les photos partagées par un lien Discord**, que certains téléphones faisaient passer pour un GIF animé.
 - **Une image WebP ou animée aux dimensions géantes ne fait plus planter Rika** : elle refuse le WebP, et ne regarde que la première image d'un GIF.
 - **Quand Claude refuse de répondre, Rika le dit**, au lieu d'envoyer une phrase coupée en plein milieu ou de prétendre n'avoir rien trouvé à dire.
+- **L'image Docker s'arrête tout de suite et proprement**, au lieu d'attendre d'être coupée de force.
 - **Après un redémarrage en plein envoi, Rika ne croit plus avoir répondu à un message resté sans réponse.**
 - **Quand Discord refuse d'envoyer une réponse, ou seulement sa fin, son auteur est prévenu, et Rika ne croit plus avoir dit ce que personne n'a lu.**
 

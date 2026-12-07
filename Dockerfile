@@ -16,5 +16,9 @@ COPY . .
 # Assurer que le workdir est accessible en écriture
 RUN chown -R 0:0 /opt/chatbot && chmod -R g+rw /opt/chatbot
 
+# Arrêt du conteneur : le signal par défaut (SIGTERM) est ignoré par Python quand il est le premier processus du
+# conteneur, qui finit coupé de force. SIGINT, celui de Ctrl+C, ferme le bot proprement.
+STOPSIGNAL SIGINT
+
 # Spécifier la commande pour lancer l'application
 CMD ["python", "main.py"]
