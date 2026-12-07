@@ -30,6 +30,9 @@ TRUNCATED_ERROR = ("Ma réponse a été coupée avant que j'aie pu l'écrire. Si
                    "préviens l'administrateur du bot.")
 # Claude a refusé de répondre (stop_reason « refusal ») : ses filtres de sécurité, ou lui-même.
 REFUSAL_ERROR = "Je ne peux pas répondre à ce message."
+# Ajouté quand la conversation gardée en mémoire est peut-être en cause : elle ferait refuser aussi les suivants.
+REFUSAL_RESET_HINT = ("Si je refuse aussi les suivants, un administrateur peut vider ma mémoire de la conversation "
+                      "avec `/reset`.")
 
 # Nombre maximal de relances quand l'API met la réponse en pause pendant les recherches.
 MAX_CONTINUATIONS = 3
@@ -304,7 +307,7 @@ class ClaudeClient:
             # ni dans l'historique, où le bot croirait l'avoir dit. Avant le nettoyage de la réflexion, qui
             # recopierait ce texte dans le journal.
             self._log_refusal(responses[-1], "réponse", text)
-            raise ClaudeError(REFUSAL_ERROR)
+            raise ClaudeError(f"{REFUSAL_ERROR} {REFUSAL_RESET_HINT}" if history else REFUSAL_ERROR)
         # Sans ce nettoyage, la réflexion affichée resterait en mémoire et le modèle l'imiterait ensuite.
         if (cleaned := strip_reasoning(text)) != text:
             logger.warning("Réflexion écrite dans la réponse, retirée avant l'envoi : %r", text[:500])

@@ -5,7 +5,7 @@ import unittest
 from types import SimpleNamespace
 from unittest import mock
 
-from bot.claude_client import REFUSAL_ERROR, ClaudeClient, ClaudeError
+from bot.claude_client import REFUSAL_ERROR, REFUSAL_RESET_HINT, ClaudeClient, ClaudeError
 
 
 def response(stop_reason: str, text: str | None) -> SimpleNamespace:
@@ -52,6 +52,16 @@ class RefusalTest(unittest.IsolatedAsyncioTestCase):
         with self.assertLogs("chatbot.claude", "WARNING"), self.assertRaises(ClaudeError) as ctx:
             await client.ask([], [("Bonjour", [])])
         self.assertEqual(ctx.exception.user_message, REFUSAL_ERROR)
+
+    async def test_reset_suggested_when_memory_may_be_the_cause(self):
+        # Dans le salon dédié, c'est peut-être la conversation gardée en mémoire qui déclenche le refus : tous les
+        # messages suivants seraient refusés aussi, sans que personne sache quoi faire. Une mention n'a pas de mémoire.
+        client = client_answering(response("refusal", None))
+        history = [{"role": "user", "content": "Salut"}, {"role": "assistant", "content": "Coucou"}]
+        with self.assertLogs("chatbot.claude", "WARNING"), self.assertRaises(ClaudeError) as ctx:
+            await client.ask(history, [("Bonjour", [])])
+        self.assertEqual(ctx.exception.user_message, f"{REFUSAL_ERROR} {REFUSAL_RESET_HINT}")
+        self.assertIn("/reset", REFUSAL_RESET_HINT)
 
     async def test_custom_status_refused(self):
         client = client_answering(response("refusal", "Fatiguée mais"))
