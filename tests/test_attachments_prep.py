@@ -19,9 +19,8 @@ from pypdf import PdfWriter
 
 from bot import attachments, gifs, images, pdf_files
 from bot.attachments import AttachmentReader
-from bot.claude_client import ClaudeClient
 from bot.images import MAX_DIMENSION, MAX_PIXELS, ImageError, prepare_image
-from bot.media import ImageData
+from bot.media import ImageData, user_content
 from bot.pdf_files import PdfError, prepare_pdf
 from bot.text_files import TextFileError, decode_text_file
 
@@ -448,12 +447,12 @@ class AnimatedAttachmentTest(unittest.IsolatedAsyncioTestCase):
                                       ([ImageData("image/png", b"png"), grid], "Image 2", "6 moments"),
                                       ([first], "Image jointe", "seule sa première image")):
             with self.subTest(label=label, said=said):
-                content = ClaudeClient.build_user_content([("Regarde ça", pictures)])
+                content = user_content([("Regarde ça", pictures)])
                 texts = [block["text"] for block in content if block["type"] == "text"]
                 self.assertTrue(any(t.startswith(label) and said in t for t in texts), texts)
 
     def test_still_image_not_described(self):
-        content = ClaudeClient.build_user_content([("Regarde ça", [ImageData("image/png", b"png")])])
+        content = user_content([("Regarde ça", [ImageData("image/png", b"png")])])
         self.assertEqual([block["type"] for block in content], ["image", "text"])
 
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 from collections.abc import Sequence
 from dataclasses import dataclass
 from itertools import zip_longest
@@ -28,7 +29,7 @@ class ImageData:
     name: str | None = None  # nom du fichier (PDF)
     pages: int = 1  # pages d'un PDF ; une image compte pour une page
     # Image animée jointe au message, annoncée comme telle à Claude avec l'image (voir
-    # ClaudeClient.build_user_content), et nombre de moments de l'animation réunis en grille (voir
+    # user_content), et nombre de moments de l'animation réunis en grille (voir
     # gifs.prepare_gif) ; 1 : première image seulement (animation trop longue ou abîmée). Pas pour un GIF du
     # sélecteur : son explication est jointe au texte du message (voir gifs.gif_prompt).
     animated: bool = False
@@ -37,6 +38,38 @@ class ImageData:
     @property
     def is_pdf(self) -> bool:
         return self.media_type == PDF_MEDIA_TYPE
+
+
+def user_content(parts: list[tuple[str, list[ImageData]]]) -> str | list[dict]:
+    """Un ou plusieurs messages à la suite, chacun précédé de ses images (ou de son PDF) éventuels. Une image
+    animée est annoncée comme telle : sinon, Claude prendrait sa grille pour plusieurs images différentes, ou sa
+    première image (animation trop longue ou abîmée) pour toute l'animation."""
+    if not any(images for _, images in parts):
+        return "\n".join(text for text, _ in parts)
+    content: list[dict] = []
+    for text, images in parts:
+        for number, image in enumerate(images, 1):
+            # Numérotées : Claude peut parler de « la deuxième image ».
+            name = f"Image {number}" if len(images) > 1 else "Image jointe"
+            if image.animated and image.frames > 1:
+                content.append({"type": "text", "text": (
+                    f"{name} : une image animée (GIF ou autre), montrée par {image.frames} moments du début "
+                    "à la fin, à lire de gauche à droite puis de haut en bas :")})
+            elif image.animated:
+                content.append({"type": "text", "text": (
+                    f"{name} : une image animée (GIF ou autre), dont seule sa première image est montrée :")})
+            elif len(images) > 1:
+                content.append({"type": "text", "text": f"{name} :"})
+            content.append({
+                "type": "document" if image.is_pdf else "image",
+                "source": {
+                    "type": "base64",
+                    "media_type": image.media_type,
+                    "data": base64.standard_b64encode(image.data).decode("ascii"),
+                },
+            })
+        content.append({"type": "text", "text": text})
+    return content
 
 
 def base64_size(size: int) -> int:

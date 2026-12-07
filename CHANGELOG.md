@@ -15,6 +15,7 @@ Les versions les plus récentes sont en haut. Chaque entrée commence par un ré
 - **Rika parle librement de ce qu'elle a retenu sur chacun**, à tous les membres, sujets personnels compris : la mémoire est pensée pour un petit serveur entre amis. Chacun en est prévenu sous sa fiche, dans `/memoire`.
 - **Rika ramène moins souvent ce qu'elle sait sur les membres dans la conversation** : elle est invitée à n'en parler que si le sujet s'y prête ou si on le lui demande.
 - **Rika peut retenir ce qu'on dit d'un membre dont la fiche est encore vide**, même quand on parle de lui sans le mentionner avec @.
+- **Dans son salon, Rika garde sous les yeux les 4 dernières images reçues** : on peut lui en reparler sans devoir répondre au message qui les contient.
 - **Rika voit toute l'animation d'un GIF envoyé en fichier joint**, et plus seulement sa première image, comme pour les GIF du sélecteur de Discord.
 
 ### Corrections

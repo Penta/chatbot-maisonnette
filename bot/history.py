@@ -7,10 +7,12 @@ import json
 import logging
 import os
 import time
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
 from .files import write_atomic
+from .media import ImageData, user_content
 
 logger = logging.getLogger("chatbot.history")
 
@@ -19,7 +21,15 @@ FILE_VERSION = 3
 # Durée de vie du cache de prompt sans nouveau message (en secondes).
 CACHE_LIFETIME = 5 * 60
 
-# Remplace une image dans la mémoire (les images elles-mêmes ne sont pas conservées).
+# Dernières images du salon que Claude revoit à chaque message, à leur place dans la conversation (voir KeptImages) :
+# au plus ce nombre et ce poids en octets, renvoyés à chaque appel. Relues en cache, elles coûtent peu.
+KEPT_IMAGES = 4
+KEPT_IMAGES_MAX_BYTES = 8_000_000
+# Après une pause qui a vidé le cache, les images plus vieilles que ceci (en secondes) ne sont plus montrées : on
+# est sans doute passé à autre chose, et elles seraient de nouveau payées au prix fort.
+KEPT_IMAGES_LIFETIME = 60 * 60
+
+# Remplace une image dans la mémoire, une fois qu'elle n'est plus montrée à Claude.
 IMAGE_MARKER = "[image jointe : tu l'as vue et analysée à ce moment-là, mais elle n'est plus conservée en mémoire]"
 # Ajouté au message de l'utilisateur quand Claude a fait une recherche web pour y répondre
 # (les recherches et leurs résultats ne sont pas conservés).
@@ -41,6 +51,15 @@ UNSENT_MARKER = "[ta réponse a été coupée ici : la fin n'a pas pu être envo
 MAX_EDIT_MARGIN = 40
 # Ce qu'un message supprimé perd dans la mémoire : seuls son identifiant, sa date et son auteur restent.
 _DELETED_KEYS = ("reply_to", "reply", "forward", "content", "edited", "attachments")
+
+
+@dataclass
+class KeptImages:
+    """Images d'un message encore montrées à Claude, à la place de leur repère. En mémoire vive seulement : après un
+    redémarrage, il ne reste que le repère."""
+    images: list[ImageData]
+    note: str  # explication envoyée avec elles (GIF du sélecteur, voir gifs.gif_prompt), sinon vide
+    since: float  # heure (clock) de leur arrivée dans la mémoire
 
 
 def images_marker(count: int) -> str:
@@ -123,8 +142,8 @@ class ConversationHistory:
 
     Chaque message de l'utilisateur garde ses lignes séparées, une par message Discord, avec
     son identifiant : un message modifié ou supprimé sur Discord l'est aussi dans la mémoire.
-    Tout est en texte : une image est remplacée par IMAGE_MARKER, ce qui évite de conserver
-    des liens Discord qui expirent et de repayer l'image à chaque message.
+    Le fichier ne contient que du texte : une image y est remplacée par IMAGE_MARKER, ce qui évite de conserver
+    des liens Discord qui expirent. Les dernières images restent à part, le temps d'en parler (voir KeptImages).
     """
 
     def __init__(self, file_path: Path, max_length: int):
@@ -134,6 +153,7 @@ class ConversationHistory:
         self.limit = 3 * max_length
         self.clock = time.monotonic
         self._data: dict[str, list[dict]] = self._load()
+        self._images: dict[str, dict[int, KeptImages]] = {}  # salon : message : ses images, de la plus ancienne à la dernière
         self._last_sent: dict[str, float] = {}  # salon : heure (clock) du dernier envoi de la mémoire à Claude
         self._locks: dict[str, asyncio.Lock] = {}
         self._save_lock = asyncio.Lock()
@@ -159,15 +179,22 @@ class ConversationHistory:
         last = self._last_sent.get(key)
         if key in self._data and (last is None or now - last > CACHE_LIFETIME):
             self._data[key] = self._cut(self._data[key])
+            self._forget_images(key, {i for i, kept in self._images.get(key, {}).items()
+                                      if now - kept.since > KEPT_IMAGES_LIFETIME})
         self._last_sent[key] = now
-        return [self._render(m) for m in self._data.get(key, [])]
+        # Images dont le message a quitté la mémoire (coupe, réponse jamais partie).
+        self._forget_images(key, self._images.get(key, {}).keys() - {line.get("id") for line in self._lines(key)})
+        return [self._render(m, self._images.get(key, {})) for m in self._data.get(key, [])]
 
     async def add_exchange(self, channel_id: int | str, lines: list[dict], assistant_text: str,
-                           web_used: bool = False, reply_ids: list[int] | None = None) -> dict:
+                           web_used: bool = False, reply_ids: list[int] | None = None,
+                           images: dict[int, tuple[list[ImageData], str]] | None = None) -> dict:
         """Ajoute un échange complet (lignes de l'utilisateur + réponse) puis sauvegarde.
 
         reply_ids : identifiants des messages Discord de la réponse, si elle est déjà envoyée. Sinon, les donner
-        ensuite à set_reply_ids avec l'entrée de la réponse, que cette méthode renvoie."""
+        ensuite à set_reply_ids avec l'entrée de la réponse, que cette méthode renvoie.
+        images : par message, dans l'ordre, ses images et leur explication (voir KeptImages). Leur repère est le
+        premier de ses « attachments »."""
         key = str(channel_id)
         messages = self._data.setdefault(key, [])
         user: dict = {"role": "user", "lines": lines}
@@ -179,6 +206,8 @@ class ConversationHistory:
             reply["ids"] = list(reply_ids)
         messages.append(reply)
         self._data[key] = self._trim(messages)
+        if images:
+            self._keep_images(key, images)
         await self._save()
         return reply
 
@@ -231,6 +260,7 @@ class ConversationHistory:
         # Sans le verrou, une réponse en cours réécrirait son échange juste après le reset.
         async with self.lock(channel_id):
             self._data[str(channel_id)] = []
+            self._images.pop(str(channel_id), None)
             await self._save()
 
     async def edit(self, channel_id: int | str, message_id: int, content: str) -> bool:
@@ -268,10 +298,12 @@ class ConversationHistory:
                     for key in _DELETED_KEYS:
                         line.pop(key, None)
                     line["deleted"] = True
+                    self._forget_images(channel_id, {line["id"]})
                     changed = True
                 elif line.get("reply_to") in message_ids:
                     line["reply"] = DELETED_REPLY
                     del line["reply_to"]
+                    self._forget_images(channel_id, {line.get("id")})  # peut-être celles du message supprimé
                     changed = True
             if changed:
                 await self._save()
@@ -344,14 +376,38 @@ class ConversationHistory:
             if entry["role"] == "user":
                 yield from entry["lines"]
 
+    def _keep_images(self, key: str, images: dict[int, tuple[list[ImageData], str]]) -> None:
+        """Ajoute ces images à celles montrées à Claude ; les plus anciennes laissent la place, message par message."""
+        kept = self._images.setdefault(key, {})
+        now = self.clock()
+        for message_id, (pictures, note) in images.items():
+            kept[message_id] = KeptImages(pictures, note, now)
+        while len(kept) > 1 and (
+                sum(len(k.images) for k in kept.values()) > KEPT_IMAGES
+                or sum(len(image.data) for k in kept.values() for image in k.images) > KEPT_IMAGES_MAX_BYTES):
+            del kept[next(iter(kept))]
+
+    def _forget_images(self, channel_id: int | str, message_ids: set[int]) -> None:
+        kept = self._images.get(str(channel_id), {})
+        for message_id in message_ids & kept.keys():
+            del kept[message_id]
+
     @staticmethod
-    def _render(entry: dict) -> dict:
+    def _render(entry: dict, images: dict[int, KeptImages]) -> dict:
         if entry["role"] == "assistant":
             return {"role": "assistant", "content": entry["content"]}
-        content = "\n".join(render_line(line) for line in entry["lines"])
+        parts = []
+        for line in entry["lines"]:
+            if kept := images.get(line.get("id")):
+                # Mêmes blocs que lors du premier envoi (voir PendingMessage.user_text) : relus en cache.
+                text = render_line({key: value for key, value in line.items() if key != "attachments"}) + kept.note
+                parts.append((" ".join([text, *line.get("attachments", [])[1:]]), kept.images))
+            else:
+                parts.append((render_line(line), []))
         if entry.get("web"):
-            content += f" {WEB_MARKER}"
-        return {"role": "user", "content": content}
+            text, pictures = parts[-1]
+            parts[-1] = (f"{text} {WEB_MARKER}", pictures)
+        return {"role": "user", "content": user_content(parts)}
 
     def _trim(self, messages: list[dict]) -> list[dict]:
         """Garde au moins les N derniers messages, en commençant toujours par un message utilisateur.

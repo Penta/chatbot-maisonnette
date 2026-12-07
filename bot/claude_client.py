@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import base64
 import logging
 import re
 from dataclasses import dataclass
@@ -14,7 +13,7 @@ import anthropic
 from .config import Settings
 from .emojis import DISCORD_EMOJI, SHORT_EMOJI
 from .errors import UserFacingError
-from .media import ImageData
+from .media import ImageData, user_content
 from .memory import MAX_LINES, MAX_NICKNAME_LENGTH, MAX_NICKNAMES, MEMORY_TOOL, MemoryStore, ToolResult
 from .models import cache_read_ratio, thinking_off
 from .own_messages import MAX_MESSAGE_ACTIONS, OWN_MESSAGES_TOOL, OwnMessages
@@ -129,38 +128,6 @@ class ClaudeClient:
 
     # ------------------------------------------------------------------ appel
 
-    @staticmethod
-    def build_user_content(parts: list[tuple[str, list[ImageData]]]) -> str | list[dict]:
-        """Un ou plusieurs messages à la suite, chacun précédé de ses images (ou de son PDF) éventuels. Une image
-        animée est annoncée comme telle : sinon, Claude prendrait sa grille pour plusieurs images différentes, ou sa
-        première image (animation trop longue ou abîmée) pour toute l'animation."""
-        if not any(images for _, images in parts):
-            return "\n".join(text for text, _ in parts)
-        content: list[dict] = []
-        for text, images in parts:
-            for number, image in enumerate(images, 1):
-                # Numérotées : Claude peut parler de « la deuxième image ».
-                name = f"Image {number}" if len(images) > 1 else "Image jointe"
-                if image.animated and image.frames > 1:
-                    content.append({"type": "text", "text": (
-                        f"{name} : une image animée (GIF ou autre), montrée par {image.frames} moments du début "
-                        "à la fin, à lire de gauche à droite puis de haut en bas :")})
-                elif image.animated:
-                    content.append({"type": "text", "text": (
-                        f"{name} : une image animée (GIF ou autre), dont seule sa première image est montrée :")})
-                elif len(images) > 1:
-                    content.append({"type": "text", "text": f"{name} :"})
-                content.append({
-                    "type": "document" if image.is_pdf else "image",
-                    "source": {
-                        "type": "base64",
-                        "media_type": image.media_type,
-                        "data": base64.standard_b64encode(image.data).decode("ascii"),
-                    },
-                })
-            content.append({"type": "text", "text": text})
-        return content
-
     async def ask(self, history: list[dict], parts: list[tuple[str, list[ImageData]]],
                   emojis: list[str] | None = None, cache_history: bool = True, member_notes: str = "",
                   own_messages: OwnMessages | None = None) -> Answer:
@@ -172,7 +139,7 @@ class ClaudeClient:
         member_notes : fiches des membres concernés (voir MemoryStore.notes_for), jointes au message
         mais absentes de l'historique.
         own_messages : outil « mes_messages » du salon de la conversation (voir own_messages.py)."""
-        content = self.build_user_content(parts)
+        content = user_content(parts)
         # Les fiches, absentes de l'historique enregistré, viennent après le marqueur de cache :
         # placées avant, elles empêcheraient le message suivant de relire l'historique en cache.
         history_marker = cache_history
@@ -186,8 +153,8 @@ class ClaudeClient:
         messages = list(history)
         if cache_history and messages:
             # Repère sur la fin de l'historique, en plus de celui du nouveau message : celui-ci n'est pas
-            # enregistré tel qu'il est envoyé quand il contient une image, un GIF ou un fichier (remplacés
-            # par un repère dans la mémoire). Sans ce second repère, le message suivant ne retrouverait
+            # enregistré tel qu'il est envoyé quand il contient un PDF ou un fichier texte (remplacés par un
+            # repère dans la mémoire, comme une image trop ancienne). Sans ce second repère, le message suivant ne retrouverait
             # en cache que le prompt système, après une coupe de la mémoire ou une pause.
             last = messages[-1]
             blocks = ([{"type": "text", "text": last["content"]}] if isinstance(last["content"], str)

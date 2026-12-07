@@ -178,6 +178,7 @@ class PendingMessage:
     line: dict   # ligne conservée en mémoire (voir history.render_line)
     extra: str   # ajouté pour Claude seulement : explication du GIF, contenu des fichiers texte joints
     images: list[ImageData]  # images (ou la grille d'un GIF), ou un seul PDF
+    image_note: str = ""  # partie de extra qui explique l'image (GIF), gardée avec elle (voir history.KeptImages)
 
     @property
     def held_size(self) -> int:
@@ -646,7 +647,7 @@ class ChatBot(commands.Bot):
             extra += quoted_text_prompt(name, text)
         if markers:
             line["attachments"] = markers
-        return PendingMessage(message, line, extra, images)
+        return PendingMessage(message, line, extra, images, image_note=gif[1] if gif else "")
 
     async def answer_main_channel(self, channel: discord.abc.Messageable, late: Status | None = None) -> None:
         """Répond aux messages en attente du salon dédié : en une fois, ou en plusieurs réponses à la suite
@@ -709,7 +710,10 @@ class ChatBot(commands.Bot):
                         continue
                     # Les longs blocs de code, envoyés en fichier joint, n'y sont que résumés (voir code_files.py).
                     memory = short_emojis(prepare(answer.text).memory)
-                    reply = await self.history.add_exchange(channel.id, lines, memory, answer.web_used)
+                    # Images encore montrées à Claude aux messages suivants. Pas les PDF : bien plus chers à relire.
+                    images = {p.message.id: (p.images, p.image_note) for p in batch
+                              if p.images and not p.images[0].is_pdf}
+                    reply = await self.history.add_exchange(channel.id, lines, memory, answer.web_used, images=images)
                 if (posted := await self.send_answer(kept[-1], answer.text, reply=split)).ids:
                     # Identifiants notés pour retrouver la réponse si elle est supprimée du salon (voir forget_deleted).
                     await self.history.set_reply_ids(reply, posted.ids, posted.cut_memory)

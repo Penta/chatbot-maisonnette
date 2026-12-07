@@ -263,6 +263,7 @@ class ReadGifTest(unittest.IsolatedAsyncioTestCase):
                          ["[GIF « No No No Don'T Do That » : tu l'as vu à ce moment-là, mais il n'est plus "
                           "conservé en mémoire]"])
         self.bot.read_reply.assert_awaited_once_with(message, want_images=False, text_budget=mock.ANY)
+        self.assertEqual(pending.image_note, pending.extra)  # gardée avec l'image aux messages suivants
 
     async def test_claude_sees_favorite_gif(self):
         # GIF des favoris : son aperçu arrive aussi après le message, et il est attendu.

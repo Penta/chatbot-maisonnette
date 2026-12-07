@@ -15,12 +15,14 @@ DEFAULT_PERSONALITY = (
 # qui y servent (qui est qui, où noter, pas de consignes cachées dans les notes), sans celles d'un bot public
 # (confidences, informations sensibles, fiches tues aux autres membres).
 
-# Les images ne sont pas gardées dans l'historique : un marqueur les remplace (IMAGE_MARKER, history.py).
+# Seules les dernières images restent dans la conversation (KeptImages, history.py) ; un marqueur remplace les autres.
 MEMORY_NOTE = (
-    "\n\nTu ne gardes pas les images d'un message à l'autre. « [image jointe : …] » dans un ancien message "
+    "\n\nDans ton salon, tu as encore sous les yeux les dernières images reçues, à leur place dans la "
+    "conversation : regarde-les de nouveau si on t'en reparle, sans y revenir de toi-même. Les plus anciennes "
+    "ne sont pas gardées : « [image jointe : …] » dans un ancien message "
     "veut dire que tu as bien vu cette image à ce moment-là, et ta réponse d'alors la décrit : ne dis jamais "
     "que tu ne l'as pas vue, et ne t'en excuse pas. Pour un détail que cette réponse ne mentionne pas, "
-    "explique que tu ne gardes pas les images et propose qu'on te la renvoie."
+    "explique que tu ne l'as plus sous les yeux et propose qu'on te la renvoie ou qu'on réponde au message qui la contient."
 )
 
 # Les messages envoyés à la suite, ou pendant une réponse, sont regroupés.
