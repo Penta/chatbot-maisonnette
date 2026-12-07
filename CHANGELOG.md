@@ -22,6 +22,7 @@ Les versions les plus récentes sont en haut. Chaque entrée commence par un ré
 
 - **Le coût estimé dans le journal est juste avec Sonnet 5.5** : la relecture du cache y était comptée deux fois trop cher.
 - **Rika lit les messages transférés en entier**, avec leurs fichiers texte, au lieu de s'arrêter à 500 caractères, ainsi que ceux auxquels on répond ou qui précèdent une mention, qu'elle voyait vides.
+- **Rika voit un GIF du sélecteur ou une photo partagée par un lien Discord quand on y répond ou qu'on les transfère dans son salon**, au lieu de n'en voir que le lien.
 - **Rika voit en entier les photos partagées par un lien Discord**, que certains téléphones faisaient passer pour un GIF animé.
 - **Une image WebP ou animée aux dimensions géantes ne fait plus planter Rika** : elle refuse le WebP, et ne regarde que la première image d'un GIF.
 - **Quand Claude refuse de répondre, Rika le dit**, au lieu d'envoyer une phrase coupée en plein milieu ou de prétendre n'avoir rien trouvé à dire. Si les refus se répètent dans son salon, `/reset` peut les arrêter.

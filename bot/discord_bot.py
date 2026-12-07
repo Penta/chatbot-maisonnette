@@ -1173,7 +1173,8 @@ class ChatBot(commands.Bot):
             content = await self.clean_mentions(source.content, cited.guild)  # mentions brutes (voir read_forward)
         else:
             source, content = cited, cited.clean_content
-        images = await self.attachments.quoted_images(source.attachments, "cité") if want_images else []
+        images = (await self.attachments.quoted_images(source.attachments, "cité", source.embeds)
+                  if want_images else [])
         texts, too_long = await self.attachments.quoted_text_files(source.attachments, text_budget)
         # Transfert : texte gardé en entier, comme dans read_forward (« résume ça », en réponse à un article transféré).
         description = self.describe_quoted(content, images, source.attachments, source.stickers,
@@ -1197,7 +1198,7 @@ class ChatBot(commands.Bot):
             return None, [], []
         snapshot = message.message_snapshots[0]
 
-        images = await self.attachments.quoted_images(snapshot.attachments, "transféré")
+        images = await self.attachments.quoted_images(snapshot.attachments, "transféré", snapshot.embeds)
         texts, too_long = await self.attachments.quoted_text_files(snapshot.attachments, TEXT_FILE_MAX_BYTES)
         # Contrairement à un message normal, le contenu transféré garde ses mentions brutes (<@123>).
         content = await self.clean_mentions(snapshot.content, message.guild)

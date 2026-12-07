@@ -299,6 +299,26 @@ class ReadGifTest(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("GIF", pending.user_text)
         self.assertEqual(pending.line["attachments"], [IMAGE_MARKER])
 
+    async def test_gif_seen_when_cited_or_forwarded(self):
+        # Rika propose de répondre au message d'une image qu'elle n'a plus sous les yeux : ça doit marcher aussi pour un
+        # GIF du sélecteur ou une photo partagée par lien, qui ne sont pas des fichiers joints.
+        bot = self.bot
+        bot.describe_quoted = ChatBot.describe_quoted
+        bot.clean_mentions = mock.AsyncMock(side_effect=lambda text, guild: text)
+        source = mock.Mock(content=KLIPY_LINK, clean_content=KLIPY_LINK, attachments=[], stickers=[],
+                           embeds=[embed(KLIPY_EMBED)], message_snapshots=[])
+        source.author.display_name = source.author.name = "Alice"
+        bot.fetch_cited = mock.AsyncMock(return_value=source)
+        with mock.patch("bot.attachments.download_gif", self.download):
+            reply, cited, _ = await ChatBot.read_reply(bot, mock.Mock(), want_images=True)
+            forward, forwarded, _ = await ChatBot.read_forward(bot, mock.Mock(message_snapshots=[source]))
+            _, unwanted, _ = await ChatBot.read_reply(bot, mock.Mock(), want_images=False)
+        for description, found in ((reply, cited), (forward, forwarded)):
+            self.assertIn("[son image est jointe à ce message]", description)
+            self.assertEqual([(image.animated, image.frames) for image in found], [(True, GIF_FRAMES)])
+        self.assertEqual(unwanted, [])
+        self.assertEqual(len(self.downloaded), 2)
+
     async def test_unreadable_gif_message_still_read(self):
         message = self.message([embed(KLIPY_EMBED)])
         with mock.patch("bot.attachments.download_gif", mock.AsyncMock(return_value=b"pas une image")):

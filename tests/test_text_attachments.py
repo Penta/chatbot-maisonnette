@@ -80,7 +80,7 @@ class ForwardedFilesTest(unittest.IsolatedAsyncioTestCase):
         bot.read_reply = mock.AsyncMock(return_value=(None, [], []))
 
     async def read(self, *files):
-        snapshot = SimpleNamespace(content="", attachments=list(files), stickers=[])
+        snapshot = SimpleNamespace(content="", attachments=list(files), stickers=[], embeds=[])
         message = mock.Mock(attachments=[], stickers=[], message_snapshots=[snapshot])
         message.author.display_name = message.author.name = "Penta"
         return await ChatBot.read_main_message(self.bot, message, "")
@@ -107,7 +107,7 @@ class CitedFilesTest(unittest.IsolatedAsyncioTestCase):
         bot.timestamp.return_value = "10/11/2026 17:00"
         bot.describe_quoted = ChatBot.describe_quoted
         self.page = text_file("index.html", "<p>page</p>")
-        self.cited = mock.Mock(clean_content="Tiens, ta page !", attachments=[self.page], stickers=[],
+        self.cited = mock.Mock(clean_content="Tiens, ta page !", attachments=[self.page], stickers=[], embeds=[],
                                message_snapshots=[])
         self.cited.author = bot.user
         bot.fetch_cited = mock.AsyncMock(return_value=self.cited)
@@ -135,7 +135,7 @@ class CitedFilesTest(unittest.IsolatedAsyncioTestCase):
         # Alice transfère un message qui porte notes.txt, Penta y répond : un transfert n'a ni texte ni fichier à
         # lui, Rika doit lire le message d'origine (sinon elle voyait « (message vide) »).
         snapshot = SimpleNamespace(content="RDV <@1> samedi", attachments=[text_file("notes.txt", "à faire")],
-                                   stickers=[])
+                                   stickers=[], embeds=[])
         forward = mock.Mock(clean_content="", attachments=[], stickers=[], message_snapshots=[snapshot])
         forward.author.display_name = forward.author.name = "Alice"
         self.bot.fetch_cited.return_value = forward
@@ -149,7 +149,7 @@ class CitedFilesTest(unittest.IsolatedAsyncioTestCase):
         # « @Rika résume ça » en réponse à un long article transféré : c'est lui qu'elle doit lire, en entier. Un
         # message ordinaire, lui, reste une citation, coupée à QUOTE_MAX_LENGTH.
         article = "Le studio détaille la suite du jeu. " * 100 + "Sortie le 12 mars."
-        snapshot = SimpleNamespace(content=article, attachments=[], stickers=[])
+        snapshot = SimpleNamespace(content=article, attachments=[], stickers=[], embeds=[])
         forward = mock.Mock(clean_content="", attachments=[], stickers=[], message_snapshots=[snapshot])
         self.bot.fetch_cited.return_value = forward
         self.bot.clean_mentions = mock.AsyncMock(side_effect=lambda text, guild: text)

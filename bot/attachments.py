@@ -295,8 +295,10 @@ class AttachmentReader:
                 raise result
         return list(results)
 
-    async def quoted_images(self, attachments: list[discord.Attachment], kind: str) -> list[ImageData]:
-        """Télécharge les MAX_IMAGES premières images d'un message cité ou transféré (les illisibles sont ignorées)."""
+    async def quoted_images(self, attachments: list[discord.Attachment], kind: str,
+                            embeds: list[discord.Embed] = ()) -> list[ImageData]:
+        """Télécharge les MAX_IMAGES premières images d'un message cité ou transféré (les illisibles sont ignorées), ou
+        à défaut son GIF du sélecteur de Discord ou son image partagée par lien (embeds)."""
         images = [a for a in attachments if looks_like_image(a)][:MAX_IMAGES]
         results = await asyncio.gather(*(self.download_image(a) for a in images), return_exceptions=True)
         for result in results:
@@ -304,7 +306,14 @@ class AttachmentReader:
                 logger.warning("Image du message %s ignorée : %s", kind, result.user_message)
             elif isinstance(result, BaseException):
                 raise result
-        return [r for r in results if isinstance(r, ImageData)]
+        if found := [r for r in results if isinstance(r, ImageData)]:
+            return found
+        if (gif := await self._load_gif(embeds)) is None:
+            return []
+        embed, image, frames = gif
+        # Annoncé avec l'image (voir media.user_content), comme une image animée jointe.
+        image.animated, image.frames = from_picker(embed) or frames > 1, frames
+        return [image]
 
     async def quoted_text_files(self, attachments: list[discord.Attachment],
                                 budget: int) -> tuple[list[tuple[str, str]], list[str]]:
@@ -332,6 +341,16 @@ class AttachmentReader:
     async def read_gif(self, embeds: list[discord.Embed]) -> tuple[ImageData, str, str] | None:
         """GIF choisi dans le sélecteur de Discord (voir gifs.py) : (image, explication pour Claude, repère pour
         la mémoire), ou None s'il n'y en a pas ou s'il est illisible (le message est alors lu sans lui)."""
+        if (gif := await self._load_gif(embeds)) is None:
+            return None
+        embed, image, frames = gif
+        title = gif_title(embed)
+        picker = from_picker(embed)
+        marker = gif_marker(title) if picker or frames > 1 else images_marker(1)  # photo partagée par lien
+        return image, gif_prompt(title, frames, picker), marker
+
+    async def _load_gif(self, embeds: list[discord.Embed]) -> tuple[discord.Embed, ImageData, int] | None:
+        """Télécharge et prépare le GIF d'un message : (aperçu, image, nombre de moments montrés), ou None."""
         embed = gif_embed(embeds)
         url = gif_source(embed) if embed else None
         if url is None:
@@ -344,7 +363,4 @@ class AttachmentReader:
         except ImageError as exc:
             logger.warning("GIF ignoré (%s) : %s", url, exc.user_message)
             return None
-        title = gif_title(embed)
-        picker = from_picker(embed)
-        marker = gif_marker(title) if picker or frames > 1 else images_marker(1)  # photo partagée par lien
-        return image, gif_prompt(title, frames, picker), marker
+        return embed, image, frames
