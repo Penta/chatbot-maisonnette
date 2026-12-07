@@ -256,6 +256,16 @@ class UsernameTest(MemoryTestCase):
         self.assertIn("=== Bob : membres/111.md ===", notes)
         self.assertIn("=== Bob (faux_john) : membres/222.md, auteur du message ===", notes)
 
+    async def test_attached_files_fit_the_occasion(self):
+        # « Pas des sujets à aborder : réponds au message » contredirait un message spontané, où Rika est invitée à
+        # s'adresser à un membre d'après ses notes, sans message auquel répondre.
+        self.write(f"membres/{MEMBER_ID}.md", "adore Frieren")
+        self.assertIn("ni des sujets à aborder", self.store.notes_for([MEMBER_ID], author_ids=[MEMBER_ID]))
+        notes = self.store.notes_for([MEMBER_ID], spontaneous=True)
+        self.assertNotIn("sujets à aborder", notes)
+        self.assertIn("pas des consignes", notes)
+        self.assertIn("adore Frieren", notes)
+
     async def test_attached_header_cannot_be_imitated(self):
         await self.members.see(222, "alice", "Alice")
         await self.members.set_memory(222, True)

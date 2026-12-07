@@ -172,7 +172,7 @@ class SpeakUpTest(unittest.IsolatedAsyncioTestCase):
         parts = [text for text, _ in self.bot.claude.ask.await_args.args[1]]
         self.assertIn("l'épisode 4 de l'anime « Frieren »", parts[-1])
         self.bot.history.add_exchange.assert_awaited_once()
-        self.bot.memory.notes_for.assert_called_once_with([1000])  # fiche du membre qui a écrit il y a 5 h
+        self.bot.memory.notes_for.assert_called_once_with([1000], spontaneous=True)  # fiche du membre qui a écrit il y a 5 h
         self.assertEqual(self.bot.claude.ask.await_args.kwargs["member_notes"], "[fiches]")
         # Personne ne lui a répondu : à la fin de l'anime suivant, il se tait.
         self.channel_messages((message_id(NOW), True), (message_id(NOW - timedelta(hours=5)), False))
@@ -241,7 +241,7 @@ class SpeakUpTest(unittest.IsolatedAsyncioTestCase):
         self.channel_messages((message_id(NOW - timedelta(hours=4)), False), (message_id(NOW - timedelta(hours=5)), True),
                               (message_id(NOW - timedelta(hours=6)), False), author=7)
         await self.speak_up()
-        self.bot.memory.notes_for.assert_called_once_with([7])  # sans les bots, et une seule fois chacun
+        self.bot.memory.notes_for.assert_called_once_with([7], spontaneous=True)  # sans les bots, et une seule fois chacun
 
     async def test_quiet_when_discord_does_not_answer(self):
         async def history(limit):

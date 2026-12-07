@@ -1005,7 +1005,8 @@ class ChatBot(commands.Bot):
             note = occasion_note(before, datetime.now(self.settings.timezone))
             parts = [(text, []) for text in (self.presence_note(), note) if text]
             # Fiches des derniers membres à avoir écrit : il peut s'adresser à l'un d'eux que le sujet intéresse.
-            notes = self.memory.notes_for(list(dict.fromkeys(m.author.id for m in members))) if self.memory else ""
+            notes = (self.memory.notes_for(list(dict.fromkeys(m.author.id for m in members)), spontaneous=True)
+                     if self.memory else "")
             try:
                 answer = await self.claude.ask(self.history.get(channel.id), parts, emojis=emoji_names(channel.guild),
                                                member_notes=notes, own_messages=self.own_messages(channel))

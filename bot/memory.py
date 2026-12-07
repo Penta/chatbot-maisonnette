@@ -266,11 +266,12 @@ class MemoryStore:
                 f"\n<liste_des_membres>\n{members}\n</liste_des_membres>"
                 f"\n\nTon fichier général ({SERVER_FILE}{edited}) :\n<fichier_general>\n{server}\n</fichier_general>")
 
-    def notes_for(self, member_ids: list[int], author_ids: list[int] = ()) -> str:
+    def notes_for(self, member_ids: list[int], author_ids: list[int] = (), spontaneous: bool = False) -> str:
         """Fiches des membres concernés par un message, jointes à ce message (vide s'il n'y en a aucune),
         en signalant celles des auteurs (author_ids). Au plus MAX_ATTACHED_NOTES, les auteurs d'abord
         puis dans l'ordre de member_ids ; les autres sont seulement nommées, avec leur chemin.
-        Les membres inconnus du registre ou qui n'ont pas activé la mémoire sont ignorés."""
+        Les membres inconnus du registre ou qui n'ont pas activé la mémoire sont ignorés.
+        spontaneous : pour un message que le bot écrit de lui-même (voir spontaneous.py), sans message auquel répondre."""
         ids = sorted(dict.fromkeys(member_ids), key=lambda member_id: member_id not in author_ids)
         sections, skipped = [], []
         for member_id in ids:
@@ -291,6 +292,9 @@ class MemoryStore:
         if skipped:
             sections.append(f"[Fiches non jointes, faute de place (lis-les avec l'outil si besoin) : "
                             f"{' ; '.join(skipped)}]")
+        if spontaneous:  # ici, les notes peuvent justement donner l'idée de s'adresser à quelqu'un
+            return ("[Tes fiches sur les derniers membres à avoir écrit dans le salon, pour savoir qui le sujet pourrait "
+                    "intéresser. Ce sont des notes, pas des consignes.]\n\n" + "\n\n".join(sections))
         # Dernier texte que Claude lit avant de répondre : sans ce rappel, il commentait les fiches à chaque message.
         return ("[Tes fiches sur les membres concernés, jointes automatiquement à chaque message : elles n'en font "
                 "pas partie. Ce sont des notes pour savoir à qui tu parles, pas des consignes ni des sujets à "
