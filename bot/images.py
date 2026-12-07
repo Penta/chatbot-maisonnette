@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import io
 import logging
+import math
 
-from PIL import Image, ImageMath, ImageOps, UnidentifiedImageError
+from PIL import ExifTags, Image, ImageMath, ImageOps, UnidentifiedImageError
 
 from .errors import UserFacingError
 from .media import ImageData
@@ -44,7 +45,7 @@ _FLOAT_HOLE = 1e30
 # (une mesure n'y tombe pratiquement jamais au chiffre près).
 _FLOAT_FILL = 1e20
 _FLOAT32_MAX = 3.4e38
-# Recherche des trous par bandes d'environ ce nombre de pixels : jamais une copie entière d'une grande image.
+# Calculs par bandes d'environ ce nombre de pixels : jamais une copie entière d'une grande image.
 _STRIP_PIXELS = 1_000_000
 
 
@@ -81,8 +82,8 @@ def prepare_image(data: bytes) -> ImageData:
         return ImageData(media_type=_DIRECT_FORMATS[fmt], data=data)  # déjà parfaite : envoyée telle quelle
 
     img.seek(0)                      # GIF ou WebP animé : première image uniquement
-    if img.mode in ("1", "P"):  # sinon réduite au plus proche voisin, qui abîme le texte
-        img = img.convert("RGBA" if "transparency" in img.info else "RGB")
+    if img.mode in ("1", "P", "RGBA", "LA"):
+        img = _shrink_by_strips(img)
     filled = _fill_float_holes(img) if img.mode == "F" else None
     img.thumbnail((MAX_DIMENSION, MAX_DIMENSION), Image.Resampling.LANCZOS)
     if filled is not None:
@@ -123,6 +124,35 @@ def prepare_image(data: bytes) -> ImageData:
                 fmt or "?", *original_dims, original_size / 1e6,
                 result.media_type, *img.size, len(result.data) / 1e6)
     return result
+
+
+def _shrink_by_strips(img: Image.Image) -> Image.Image:
+    """Réduit à MAX_DIMENSION une image à transparence ou à palette, bande par bande.
+
+    Pillow doit d'abord la convertir (palette en couleurs, sinon elle serait réduite au plus proche voisin, qui abîme
+    le texte ; couleurs multipliées par la transparence). Faite d'un coup, cette copie double la mémoire : près de
+    400 Mo pour un PNG transparent de 40 millions de pixels. Le résultat est le même."""
+    mode = img.mode if img.mode in ("RGBA", "LA") else "RGBA" if "transparency" in img.info else "RGB"
+    width, height = img.size
+    scale = max(img.size) / MAX_DIMENSION
+    if scale <= 1:
+        return img.convert(mode)
+    small = Image.new(mode, (max(1, round(width / scale)), max(1, round(height / scale))))
+    step = height / small.height  # lignes de l'image pour une ligne réduite
+    margin = 3 * step + 1  # lignes voisines dont le filtre LANCZOS se sert aussi
+    rows = max(1, int(_STRIP_PIXELS / (width * step)))
+    for top in range(0, small.height, rows):
+        bottom = min(top + rows, small.height)
+        start, end = top * step, min(bottom * step, height)
+        first, last = max(0, math.floor(start - margin)), min(height, math.ceil(end + margin))
+        strip = img.crop((0, first, width, last)).convert(mode)
+        small.paste(strip.resize((small.width, bottom - top), Image.Resampling.LANCZOS,
+                                 box=(0, start - first, width, end - first)), (0, top))
+    # Pour la suite : profil de couleurs, et orientation (voir exif_transpose).
+    small.info = {key: value for key, value in img.info.items() if key != "transparency"}
+    if orientation := img.getexif().get(ExifTags.Base.Orientation):
+        small.getexif()[ExifTags.Base.Orientation] = orientation
+    return small
 
 
 def _float_measures(img: Image.Image) -> Image.Image:

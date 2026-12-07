@@ -14,7 +14,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 import aiohttp
-from PIL import Image, ImageDraw
+from PIL import Image, ImageChops, ImageDraw
 from pypdf import PdfWriter
 
 from bot import attachments, gifs, images, pdf_files
@@ -262,6 +262,40 @@ class PrepareImageTest(unittest.TestCase):
                 attachments.prepare_attached_image(data)
             self.assertIn("beaucoup trop grande", ctx.exception.user_message)
         self.assertEqual(opened(prepare_image(encode(img, "PNG")).data).size, (MAX_DIMENSION, MAX_DIMENSION))
+
+    def test_transparent_and_palette_images_shrunk_by_strips(self):
+        # Jamais une copie entière d'une grande image (400 Mo pour un PNG transparent de 40 millions de pixels), et
+        # le même résultat que d'un seul coup, sans trace entre les bandes.
+        gradient = Image.linear_gradient("L").resize((2300, 1700))
+        across = gradient.transpose(Image.Transpose.FLIP_LEFT_RIGHT).rotate(90, expand=True).resize(gradient.size)
+        rgba = Image.merge("RGBA", (gradient, across, gradient, across))
+        palette = rgba.convert("RGB").quantize(32)
+        palette.info["transparency"] = 3
+        images_by_mode = {"RGBA": rgba, "LA": rgba.convert("LA"), "P": palette, "1": gradient.convert("1"),
+                          "panorama": rgba.resize((9000, 40))}
+        for name, img in images_by_mode.items():
+            with self.subTest(name):
+                mode = {"P": "RGBA", "1": "RGB"}.get(img.mode, img.mode)
+                copied = []
+                crop = Image.Image.crop
+                with mock.patch.object(images, "_STRIP_PIXELS", 200_000), \
+                        mock.patch.object(Image.Image, "crop", lambda i, box: copied.append(box) or crop(i, box)):
+                    small = images._shrink_by_strips(img)
+                self.assertGreater(len(copied), 1)
+                whole = img.convert(mode).resize(small.size, Image.Resampling.LANCZOS)
+                white = Image.new("RGBA", small.size, "white")  # la couleur d'un pixel transparent ne se voit pas
+                self.assertEqual((small.mode, max(small.size)), (mode, MAX_DIMENSION))
+                difference = ImageChops.difference(*(Image.alpha_composite(white, i.convert("RGBA"))
+                                                     for i in (small, whole)))
+                self.assertLessEqual(max(high for _, high in difference.getextrema()), 2)
+
+    def test_transparent_image_keeps_its_orientation(self):
+        exif = Image.Exif()
+        exif[0x0112] = 6  # à tourner d'un quart de tour
+        for fmt in ("PNG", "TIFF"):
+            with self.subTest(fmt):
+                data = encode(Image.new("RGBA", (3136, 1000), (255, 0, 0, 128)), fmt, exif=exif)
+                self.assertEqual(opened(prepare_image(data).data).size, (500, MAX_DIMENSION))
 
     def test_jpeg_decoded_small(self):
         # Panorama : réduit au décodage d'après son grand côté, pas son petit.
