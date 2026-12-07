@@ -117,7 +117,7 @@ class MainChannelReadTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_note_given_to_claude_and_kept_in_memory(self):
         bot = mock.Mock()
-        bot.read_forward = mock.AsyncMock(return_value=(None, []))
+        bot.read_forward = mock.AsyncMock(return_value=(None, [], []))
         note = "[vidéo jointe « clip.mp4 » : tu ne peux pas voir les vidéos]"
         bot.read_attachments = mock.AsyncMock(return_value=([], [], [note]))
         bot.read_gif = mock.AsyncMock(return_value=None)
@@ -161,7 +161,7 @@ class SameOrderTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_main_channel(self):
         bot = mock.Mock()
-        bot.read_forward = mock.AsyncMock(return_value=(None, []))
+        bot.read_forward = mock.AsyncMock(return_value=(None, [], []))
         bot.read_attachments = mock.AsyncMock(return_value=([], [("index.html", "<p>page</p>")], [self.NOTE]))
         bot.read_gif = mock.AsyncMock(return_value=None)
         bot.read_reply = mock.AsyncMock(return_value=("en réponse", [], [("notes.txt", "à faire")]))

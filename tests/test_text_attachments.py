@@ -48,7 +48,7 @@ class SeveralTextFilesTest(unittest.IsolatedAsyncioTestCase):
 class MainChannelTest(unittest.IsolatedAsyncioTestCase):
     async def test_each_file_given_to_claude_and_named_in_memory(self):
         bot = mock.Mock()
-        bot.read_forward = mock.AsyncMock(return_value=(None, []))
+        bot.read_forward = mock.AsyncMock(return_value=(None, [], []))
         bot.read_attachments = mock.AsyncMock(return_value=([], [("index.html", "<p>page</p>"), ("style.css", "p{}")], []))
         bot.read_gif = mock.AsyncMock(return_value=None)
         bot.read_reply = mock.AsyncMock(return_value=(None, [], []))
@@ -63,6 +63,39 @@ class MainChannelTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(pending.line["attachments"]), 2)
         self.assertIn("index.html", pending.line["attachments"][0])
         self.assertIn("style.css", pending.line["attachments"][1])
+
+
+class ForwardedFilesTest(unittest.IsolatedAsyncioTestCase):
+    """Penta transfère dans le salon de Rika un message qui porte notes.txt : elle lit le fichier."""
+
+    def setUp(self):
+        self.bot = bot = mock.Mock()
+        bot.attachments = AttachmentReader(SimpleNamespace(max_image_size=10_000_000, pdf_max_pages=10))
+        bot.timestamp.return_value = "10/11/2026 17:00"
+        bot.describe_quoted = ChatBot.describe_quoted
+        bot.clean_mentions = mock.AsyncMock(side_effect=lambda text, guild: text)
+        bot.read_forward = lambda message: ChatBot.read_forward(bot, message)
+        bot.read_attachments = mock.AsyncMock(return_value=([], [], []))
+        bot.read_gif = mock.AsyncMock(return_value=None)
+        bot.read_reply = mock.AsyncMock(return_value=(None, [], []))
+
+    async def read(self, *files):
+        snapshot = SimpleNamespace(content="", attachments=list(files), stickers=[])
+        message = mock.Mock(attachments=[], stickers=[], message_snapshots=[snapshot])
+        message.author.display_name = message.author.name = "Penta"
+        return await ChatBot.read_main_message(self.bot, message, "")
+
+    async def test_given_to_claude_but_not_kept_in_memory(self):
+        pending = await self.read(text_file("notes.txt", "acheter du pain"))
+        self.assertIn("[Contenu du fichier « notes.txt » du message transféré :]\nacheter du pain", pending.extra)
+        self.assertIn("fichier texte « notes.txt »", pending.line["forward"])
+        self.assertNotIn("acheter du pain", str(pending.line))
+
+    async def test_too_long_file_named(self):
+        big = text_file("gros.txt", "x", size=100_001)
+        pending = await self.read(big)
+        self.assertIn("[fichier texte « gros.txt » : trop long", pending.line["forward"])
+        big.read.assert_not_awaited()
 
 
 class CitedFilesTest(unittest.IsolatedAsyncioTestCase):
@@ -112,6 +145,21 @@ class CitedFilesTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(reply.startswith("en réponse au message transféré par Alice du 10/11/2026 17:00 : "
                                          "« RDV @Paulo samedi » [fichier texte « notes.txt »"), reply)
 
+    async def test_long_cited_forward_kept_whole(self):
+        # « @Rika résume ça » en réponse à un long article transféré : c'est lui qu'elle doit lire, en entier. Un
+        # message ordinaire, lui, reste une citation, coupée à QUOTE_MAX_LENGTH.
+        article = "Le studio détaille la suite du jeu. " * 100 + "Sortie le 12 mars."
+        snapshot = SimpleNamespace(content=article, attachments=[], stickers=[])
+        forward = mock.Mock(clean_content="", attachments=[], stickers=[], message_snapshots=[snapshot])
+        self.bot.fetch_cited.return_value = forward
+        self.bot.clean_mentions = mock.AsyncMock(side_effect=lambda text, guild: text)
+        reply, _, _ = await ChatBot.read_reply(self.bot, mock.Mock(), want_images=True)
+        self.assertIn(f"« {article} »", reply)
+        self.cited.clean_content = article
+        self.bot.fetch_cited.return_value = self.cited
+        reply, _, _ = await ChatBot.read_reply(self.bot, mock.Mock(), want_images=True)
+        self.assertNotIn("12 mars", reply)
+
     async def test_cited_photo_still_mentioned_next_to_the_file(self):
         # Lucas envoie sa propre photo en citant un message qui contient une photo et notes.txt : la photo citée
         # n'est pas transmise (celle de Lucas passe avant), mais Rika doit encore savoir qu'elle existe.
@@ -125,7 +173,7 @@ class CitedFilesTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_given_to_claude_but_not_kept_in_memory(self):
         bot = mock.Mock()
-        bot.read_forward = mock.AsyncMock(return_value=(None, []))
+        bot.read_forward = mock.AsyncMock(return_value=(None, [], []))
         bot.read_attachments = mock.AsyncMock(return_value=([], [], []))
         bot.read_gif = mock.AsyncMock(return_value=None)
         bot.read_reply = mock.AsyncMock(return_value=("en réponse à ton message : [fichier texte « index.html »]", [],

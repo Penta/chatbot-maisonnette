@@ -91,12 +91,13 @@ class LongForwardTest(unittest.IsolatedAsyncioTestCase):
         # QUOTE_MAX_LENGTH, la limite des citations.
         bot = mock.Mock()
         bot.attachments.quoted_images = mock.AsyncMock(return_value=[])
+        bot.attachments.quoted_text_files = mock.AsyncMock(return_value=([], []))
         bot.clean_mentions = mock.AsyncMock(side_effect=lambda text, guild: text)
         bot.describe_quoted = ChatBot.describe_quoted
         bot.timestamp.return_value = "10/11/2026 17:00"
         article = "Annonce officielle. " + "Le studio détaille la suite du jeu. " * 100 + "Sortie le 12 mars."
         snapshot = mock.Mock(content=article, attachments=[], stickers=[])
-        forward, images = await ChatBot.read_forward(bot, mock.Mock(message_snapshots=[snapshot]))
+        forward, images, _ = await ChatBot.read_forward(bot, mock.Mock(message_snapshots=[snapshot]))
         self.assertEqual(forward, f"du 10/11/2026 17:00 : « {article} »")
         self.assertEqual(images, [])
 

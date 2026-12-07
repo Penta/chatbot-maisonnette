@@ -192,9 +192,9 @@ def text_file_prompt(name: str, content: str) -> str:
     return f"\n\n[Contenu du fichier joint « {name} » :]\n{content}\n[Fin du fichier « {name} »]"
 
 
-def quoted_text_prompt(name: str, content: str) -> str:
-    """Contenu d'un fichier texte du message cité, tel qu'il est transmis à Claude."""
-    return f"\n\n[Contenu du fichier « {name} » du message cité :]\n{content}\n[Fin du fichier « {name} »]"
+def quoted_text_prompt(name: str, content: str, origin: str = "cité") -> str:
+    """Contenu d'un fichier texte du message cité ou transféré (origin), tel qu'il est transmis à Claude."""
+    return f"\n\n[Contenu du fichier « {name} » du message {origin} :]\n{content}\n[Fin du fichier « {name} »]"
 
 
 def text_file_marker(name: str) -> str:
@@ -308,7 +308,7 @@ class AttachmentReader:
 
     async def quoted_text_files(self, attachments: list[discord.Attachment],
                                 budget: int) -> tuple[list[tuple[str, str]], list[str]]:
-        """Fichiers texte d'un message cité, tant qu'ils tiennent dans budget octets (ce que les fichiers du
+        """Fichiers texte d'un message cité ou transféré, tant qu'ils tiennent dans budget octets (ce que les fichiers du
         message lui-même laissent des TEXT_FILE_MAX_BYTES). Renvoie (nom, contenu) de ceux qui sont lus, et le
         nom de ceux qui ne tiennent pas. Un fichier qui ne se télécharge pas est ignoré."""
         kept, too_long = [], []
@@ -322,7 +322,7 @@ class AttachmentReader:
         read = []
         for result in results:
             if isinstance(result, TextFileError):
-                logger.warning("Fichier texte du message cité ignoré : %s", result.user_message)
+                logger.warning("Fichier texte du message cité ou transféré ignoré : %s", result.user_message)
             elif isinstance(result, BaseException):
                 raise result
             else:

@@ -605,7 +605,7 @@ class ChatBot(commands.Bot):
     async def read_main_message(self, message: discord.Message, content: str) -> PendingMessage | None:
         """Télécharge ce qui accompagne un message du salon dédié et le prépare pour Claude, ou renvoie None
         s'il n'y a rien à lire ou si une pièce jointe est refusée (l'auteur a alors été prévenu)."""
-        forward, forward_images = await self.read_forward(message)
+        forward, forward_images, forward_texts = await self.read_forward(message)
         if not (content or message.attachments or message.stickers or forward):
             return None  # sondage, transfert d'un message vide… : rien à lire
 
@@ -640,6 +640,8 @@ class ChatBot(commands.Bot):
         for name, text in text_files:
             extra += text_file_prompt(name, text)
             markers.append(text_file_marker(name))
+        for name, text in forward_texts:
+            extra += quoted_text_prompt(name, text, "transféré")
         for name, text in reply_texts:
             extra += quoted_text_prompt(name, text)
         if markers:
@@ -1155,8 +1157,10 @@ class ChatBot(commands.Bot):
             source, content = cited, cited.clean_content
         images = await self.attachments.quoted_images(source.attachments, "cité") if want_images else []
         texts, too_long = await self.attachments.quoted_text_files(source.attachments, text_budget)
+        # Transfert : texte gardé en entier, comme dans read_forward (« résume ça », en réponse à un article transféré).
         description = self.describe_quoted(content, images, source.attachments, source.stickers,
-                                           [name for name, _ in texts], too_long)
+                                           [name for name, _ in texts], too_long,
+                                           max_length=QUOTE_MAX_LENGTH if source is cited else None)
 
         if cited.author == self.user:
             who = "à ton message"
@@ -1164,25 +1168,28 @@ class ChatBot(commands.Bot):
             who = f"au message {'transféré par' if source is not cited else 'de'} {author_name(cited.author)}"
         return f"en réponse {who} du {self.timestamp(cited)} : {description or '(message vide)'}", images, texts
 
-    async def read_forward(self, message: discord.Message) -> tuple[str | None, list[ImageData]]:
+    async def read_forward(self, message: discord.Message
+                           ) -> tuple[str | None, list[ImageData], list[tuple[str, str]]]:
         """Lit le message transféré (bouton « Transférer » de Discord).
 
-        Renvoie sa description pour Claude et ses images, ou (None, []) si le message
-        n'est pas un transfert ou si le message transféré ne contient rien de lisible.
+        Renvoie sa description pour Claude, ses images, et (nom, contenu) de ses fichiers texte ; ou (None, [], [])
+        si le message n'est pas un transfert ou si le message transféré ne contient rien de lisible.
         """
         if not message.message_snapshots:
-            return None, []
+            return None, [], []
         snapshot = message.message_snapshots[0]
 
         images = await self.attachments.quoted_images(snapshot.attachments, "transféré")
+        texts, too_long = await self.attachments.quoted_text_files(snapshot.attachments, TEXT_FILE_MAX_BYTES)
         # Contrairement à un message normal, le contenu transféré garde ses mentions brutes (<@123>).
         content = await self.clean_mentions(snapshot.content, message.guild)
         # Texte gardé en entier, comme celui d'un message normal : c'est le message qu'on veut faire lire à Rika
         # (« résume cet article »), pas une citation, et Discord le limite comme tout message (4 000 caractères).
-        description = self.describe_quoted(content, images, snapshot.attachments, snapshot.stickers, max_length=None)
+        description = self.describe_quoted(content, images, snapshot.attachments, snapshot.stickers,
+                                           [name for name, _ in texts], too_long, max_length=None)
         if not description:
-            return None, []
-        return f"du {self.timestamp(snapshot)} : {description}", images
+            return None, [], []
+        return f"du {self.timestamp(snapshot)} : {description}", images, texts
 
     async def forwarded_text(self, message: discord.Message) -> str:
         """Message transféré décrit en une ligne, sans ses images, pour le contexte d'une mention (vide s'il n'a
