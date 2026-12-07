@@ -128,8 +128,10 @@ class MemoryCard:
         else:
             title = "Ta fiche mémoire" if self.target.is_self else f"Fiche mémoire de {self.target.name}"
         content = self.store.read(self.target.file)
-        # Le membre doit savoir que sa fiche n'est pas vue par lui seul (voir /memoire membre:@…).
-        footer = [ADMINS_NOTE] if self.target.member_id is not None and self.target.is_self else []
+        # Le membre doit savoir que sa fiche n'est pas vue par lui seul (voir /memoire membre:@…), et que le bot s'en
+        # sert avec tout le monde : avec MEMORY_DEFAULT=on, il n'a jamais vu la présentation d'ask_enable.
+        footer = ([f"{self.bot_name} peut parler aux autres membres de ce qui est noté ici.", ADMINS_NOTE]
+                  if self.target.member_id is not None and self.target.is_self else [])
         color, pages = discord.Color.blurple(), 1
         if not self.memory_enabled:
             color, footer = discord.Color.light_grey(), []

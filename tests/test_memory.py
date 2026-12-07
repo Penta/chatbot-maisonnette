@@ -1439,10 +1439,12 @@ class AdminAccessTest(MemoryTestCase):
 
     def test_own_file_mentions_admins(self):
         own = Target(f"membres/{MEMBER_ID}.md", MEMBER_ID, "Bob", is_self=True)
-        self.assertEqual(self.footer(own), [ADMINS_NOTE])  # fiche vide
+        # Seule explication que voit un membre dont la mémoire est activée par défaut (MEMORY_DEFAULT=on).
+        shared = "Rika peut parler aux autres membres de ce qui est noté ici."
+        self.assertEqual(self.footer(own), [shared, ADMINS_NOTE])  # fiche vide
         self.assertIn("en supprimer des lignes ou l'effacer", ADMINS_NOTE)  # tout ce qu'ils peuvent faire
         self.write(f"membres/{MEMBER_ID}.md", "habite à Lyon")
-        self.assertEqual(self.footer(own), [f"13/3000 caractères, 1/{MAX_LINES} lignes", ADMINS_NOTE])
+        self.assertEqual(self.footer(own), [f"13/3000 caractères, 1/{MAX_LINES} lignes", shared, ADMINS_NOTE])
 
     async def test_other_files_without_note(self):
         await self.members.see(222, "alice", "Alice")
