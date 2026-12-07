@@ -11,8 +11,8 @@ from unittest import mock
 
 from bot.attachments import HeldFiles
 from bot.discord_bot import ChatBot, PendingMessage, Posted
-from bot.history import (CACHE_LIFETIME, IMAGE_MARKER, KEPT_IMAGES_LIFETIME, KEPT_IMAGES_MAX_BYTES, WEB_MARKER,
-                         ConversationHistory, images_marker)
+from bot.history import (CACHE_LIFETIME, IMAGE_MARKER, KEPT_IMAGES, KEPT_IMAGES_LIFETIME, KEPT_IMAGES_MAX_BYTES,
+                         WEB_MARKER, ConversationHistory, images_marker)
 from bot.media import PDF_MEDIA_TYPE, ImageData, user_content
 
 CHANNEL = 10
@@ -38,10 +38,11 @@ class KeptImagesTest(unittest.IsolatedAsyncioTestCase):
         self.history.clock = lambda: self.now
         self.history.get(CHANNEL)
 
-    def load(self, max_length: int = 20) -> ConversationHistory:
+    def load(self, max_length: int = 100) -> ConversationHistory:
         return ConversationHistory(self.path, max_length)
 
     async def image(self, message_id: int, *pictures: ImageData, note: str = "", **extra) -> None:
+        self.now += 10
         pictures = list(pictures) or [picture(f"image {message_id}".encode())]
         await self.history.add_exchange(CHANNEL, [line(message_id, images=len(pictures), **extra)], "Joli !",
                                         images={message_id: (pictures, note)})
@@ -57,13 +58,47 @@ class KeptImagesTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.shown(), [1, 0])
         self.assertNotIn(IMAGE_MARKER, str(self.history.get(CHANNEL)))
 
-    async def test_only_the_last_four(self):
+    async def test_all_kept_while_the_cache_lives(self):
+        # En chasser une à chaque nouvelle image ferait réécrire en cache, au prix fort, toutes celles qui restent.
+        for message_id in range(1, KEPT_IMAGES + 1):
+            before = self.history.get(CHANNEL)
+            await self.image(message_id)
+            self.assertEqual(self.history.get(CHANNEL)[:len(before)], before)
+        self.assertEqual(self.shown(), [1] * KEPT_IMAGES)
+
+    async def test_too_many_leave_together(self):
+        for message_id in range(1, KEPT_IMAGES + 2):
+            await self.image(message_id)
+        self.assertEqual(self.shown(), [0] * KEPT_IMAGES + [1])
+        self.assertIn(IMAGE_MARKER, self.history.get(CHANNEL)[0]["content"])
+
+    async def test_only_the_last_ones_after_a_pause(self):
+        # Le cache est vidé : les anciennes images seraient repayées. Celles du dernier échange, même envoyées en
+        # plusieurs messages groupés, restent : Bob peut encore en parler après quelques minutes de silence.
+        await self.image(1)
+        self.now += 10
+        await self.history.add_exchange(CHANNEL, [line(2, images=1), line(3, images=1)], "Jolies !",
+                                        images={2: ([picture()], ""), 3: ([picture()], "")})
+        await self.history.add_exchange(CHANNEL, [line(4)], "Oui")
+        self.assertEqual(self.shown(), [1, 2, 0])
+        self.now += CACHE_LIFETIME + 1
+        self.assertEqual(self.shown(), [0, 2, 0])
+
+    async def test_only_the_last_ones_after_a_cut(self):
+        # Mémoire coupée en pleine discussion (au-delà de 3 × 4 messages) : le cache est réécrit là aussi.
+        self.history.max_length, self.history.limit = 4, 12
         for message_id in range(1, 7):
             await self.image(message_id)
-        self.assertEqual(self.shown(), [0, 0, 1, 1, 1, 1])
-        self.assertIn(IMAGE_MARKER, self.history.get(CHANNEL)[0]["content"])
-        await self.image(7, picture(), picture(), picture())  # un message garde ou perd toutes ses images
-        self.assertEqual(self.shown(), [0, 0, 0, 0, 0, 1, 3])
+        self.assertEqual(self.shown(), [1] * 6)
+        await self.image(7)
+        self.assertEqual(self.shown(), [0, 1])
+
+    async def test_large_group_keeps_its_last_messages(self):
+        count = KEPT_IMAGES + 5
+        await self.history.add_exchange(CHANNEL, [line(i, images=1) for i in range(1, count + 1)], "Oh là !",
+                                        images={i: ([picture()], "") for i in range(1, count + 1)})
+        self.assertEqual(self.shown(), [KEPT_IMAGES])
+        self.assertEqual(min(self.history._images[str(CHANNEL)]), 6)
 
     async def test_weight_limited_but_last_always_kept(self):
         await self.image(1)

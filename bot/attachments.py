@@ -23,7 +23,7 @@ from .text_files import TEXT_EXTENSIONS, TEXT_FILE_MAX_BYTES, TextFileError, dec
 
 logger = logging.getLogger("chatbot.discord")  # même nom qu'avant : le journal ne change pas
 
-# Images lues par message : chacune coûte jusqu'à ~1 600 tokens.
+# Images lues par message : environ 2 350 tokens pour une photo 4:3, 3 136 au plus (un par carré de 28 pixels).
 MAX_IMAGES = 4
 # Images décodées à la fois, tous messages confondus : chacune peut occuper jusqu'à 400 Mo
 # le temps d'être réduite, pour une fraction de seconde.

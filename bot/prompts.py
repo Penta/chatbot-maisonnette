@@ -15,9 +15,9 @@ DEFAULT_PERSONALITY = (
 # qui y servent (qui est qui, où noter, pas de consignes cachées dans les notes), sans celles d'un bot public
 # (confidences, informations sensibles, fiches tues aux autres membres).
 
-# Seules les dernières images restent dans la conversation (KeptImages, history.py) ; un marqueur remplace les autres.
+# Seules les images récentes restent dans la conversation (KeptImages, history.py) ; un marqueur remplace les autres.
 MEMORY_NOTE = (
-    "\n\nDans ton salon, tu as encore sous les yeux les dernières images reçues, à leur place dans la "
+    "\n\nDans ton salon, tu as encore sous les yeux les images récentes, à leur place dans la "
     "conversation : regarde-les de nouveau si on t'en reparle, sans y revenir de toi-même. Les plus anciennes "
     "ne sont pas gardées : « [image jointe : …] » dans un ancien message "
     "veut dire que tu as bien vu cette image à ce moment-là, et ta réponse d'alors la décrit : ne dis jamais "

@@ -21,12 +21,14 @@ FILE_VERSION = 3
 # Durée de vie du cache de prompt sans nouveau message (en secondes).
 CACHE_LIFETIME = 5 * 60
 
-# Dernières images du salon que Claude revoit à chaque message, à leur place dans la conversation (voir KeptImages) :
-# au plus ce nombre et ce poids en octets, renvoyés à chaque appel. Relues en cache, elles coûtent peu.
-KEPT_IMAGES = 4
-KEPT_IMAGES_MAX_BYTES = 8_000_000
-# Après une pause qui a vidé le cache, les images plus vieilles que ceci (en secondes) ne sont plus montrées : on
-# est sans doute passé à autre chose, et elles seraient de nouveau payées au prix fort.
+# Images que Claude revoit à chaque message, à leur place dans la conversation (voir KeptImages). Relues en cache,
+# elles ne coûtent presque rien ; en retirer une, au contraire, fait réécrire en cache toute la suite. Elles restent
+# donc toutes tant que le cache sert, et partent ensemble quand il doit être réécrit (pause, coupe de la mémoire),
+# ou au-delà de ce nombre et de ce poids en octets, renvoyés à chaque appel.
+KEPT_IMAGES = 20
+KEPT_IMAGES_MAX_BYTES = 12_000_000
+# Seules celles du dernier échange à en contenir restent alors, pour pouvoir en parler après quelques minutes de
+# silence ; après une pause, seulement si elles ont moins que ceci (en secondes).
 KEPT_IMAGES_LIFETIME = 60 * 60
 
 # Remplace une image dans la mémoire, une fois qu'elle n'est plus montrée à Claude.
@@ -179,6 +181,7 @@ class ConversationHistory:
         last = self._last_sent.get(key)
         if key in self._data and (last is None or now - last > CACHE_LIFETIME):
             self._data[key] = self._cut(self._data[key])
+            self._forget_old_images(key)
             self._forget_images(key, {i for i, kept in self._images.get(key, {}).items()
                                       if now - kept.since > KEPT_IMAGES_LIFETIME})
         self._last_sent[key] = now
@@ -208,6 +211,8 @@ class ConversationHistory:
         self._data[key] = self._trim(messages)
         if images:
             self._keep_images(key, images)
+        if len(self._data[key]) < len(messages):  # mémoire coupée : le cache sera réécrit
+            self._forget_old_images(key)
         await self._save()
         return reply
 
@@ -377,15 +382,27 @@ class ConversationHistory:
                 yield from entry["lines"]
 
     def _keep_images(self, key: str, images: dict[int, tuple[list[ImageData], str]]) -> None:
-        """Ajoute ces images à celles montrées à Claude ; les plus anciennes laissent la place, message par message."""
+        """Ajoute les images d'un échange à celles montrées à Claude. S'il y en a trop, toutes les précédentes partent
+        d'un coup : une par une, chaque nouvelle image ferait réécrire le cache."""
         kept = self._images.setdefault(key, {})
         now = self.clock()
         for message_id, (pictures, note) in images.items():
             kept[message_id] = KeptImages(pictures, note, now)
-        while len(kept) > 1 and (
-                sum(len(k.images) for k in kept.values()) > KEPT_IMAGES
-                or sum(len(image.data) for k in kept.values() for image in k.images) > KEPT_IMAGES_MAX_BYTES):
+
+        def too_many() -> bool:
+            pictures = [image for k in kept.values() for image in k.images]
+            return len(pictures) > KEPT_IMAGES or sum(len(image.data) for image in pictures) > KEPT_IMAGES_MAX_BYTES
+
+        if too_many():
+            self._forget_old_images(key)
+        while len(kept) > 1 and too_many():  # trop à lui seul (messages groupés) : ses derniers messages
             del kept[next(iter(kept))]
+
+    def _forget_old_images(self, key: str) -> None:
+        """Ne garde que les images du dernier échange à en contenir (messages groupés : même heure d'arrivée)."""
+        kept = self._images.get(key, {})
+        last = max((k.since for k in kept.values()), default=0)
+        self._forget_images(key, {message_id for message_id, k in kept.items() if k.since < last})
 
     def _forget_images(self, channel_id: int | str, message_ids: set[int]) -> None:
         kept = self._images.get(str(channel_id), {})

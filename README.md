@@ -21,14 +21,14 @@ Le bot parle français. Sa façon de parler, son caractère et son nom sont ceux
 
 Dans son salon comme dans les mentions, le bot lit jusqu'à 4 images ou un PDF, et des fichiers texte, par message :
 
-- **Images** (JPEG, PNG, GIF, WebP, BMP, TIFF) : réduites et converties automatiquement si besoin, 40 millions de pixels au plus (120 millions pour la plupart des photos JPEG, 16 millions pour un WebP). Avec plusieurs images, il peut les comparer ou parler de « la deuxième ». Dans son salon, il garde sous les yeux les 4 dernières images reçues (GIF compris) : on peut en reparler sans les citer. Il les oublie après un redémarrage, ou après une pause quand elles ont plus d'une heure ; il faut alors répondre au message qui les contient. D'une image animée (GIF, WebP ou PNG animé), il voit 6 moments de l'animation, comme pour les GIF du sélecteur ; au-delà de 10 millions de pixels par image, seulement la première.
+- **Images** (JPEG, PNG, GIF, WebP, BMP, TIFF) : réduites et converties automatiquement si besoin, 40 millions de pixels au plus (120 millions pour la plupart des photos JPEG, 16 millions pour un WebP). Avec plusieurs images, il peut les comparer ou parler de « la deuxième ». Dans son salon, il garde sous les yeux les images reçues (GIF compris, 20 images et 12 Mo au plus) tant que la discussion continue : on peut en reparler sans les citer. Après plus de 5 minutes sans lui écrire, il ne garde que les dernières envoyées, si elles ont moins d'une heure ; après un redémarrage, aucune. Il faut alors répondre au message qui les contient. D'une image animée (GIF, WebP ou PNG animé), il voit 6 moments de l'animation, comme pour les GIF du sélecteur ; au-delà de 10 millions de pixels par image, seulement la première.
 - **PDF** : texte, tableaux, schémas et pages scannées, 20 pages (`PDF_MAX_PAGES`) et 20 Mo au plus. Les PDF protégés par un mot de passe d'ouverture sont refusés ; ceux protégés seulement contre la modification ou l'impression sont lus.
 - **Fichiers texte** (`.txt`, `.md`, `.csv`, `.json`, `.log`, sous-titres, configuration, HTML, code…) : autant qu'on veut dans un même message, 100 Ko au total.
 - **GIF du sélecteur de Discord** : pour un GIF Klipy ou un favori gardé par Discord, le bot voit 6 moments de l'animation, du début à la fin, réunis en une seule image ; pour les autres (Giphy, anciens favoris Tenor), seulement la première image. Une image partagée par un lien Discord (par exemple une photo déjà postée ailleurs) est vue elle aussi.
 
 Le reste (vidéos, images au-delà de la 4e, PDF accompagné d'images ou deuxième PDF, autres types de fichier) n'empêche pas le bot de répondre : il est ignoré, et le bot sait ce qu'il n'a pas vu, pour pouvoir le dire.
 
-Seul le nom du fichier reste ensuite en mémoire : le bot se souvient qu'il l'a lu, sans en repayer le contenu à chaque message.
+D'un PDF ou d'un fichier texte, seul le nom reste ensuite en mémoire : le bot se souvient qu'il l'a lu, sans en repayer le contenu à chaque message.
 
 ### Vie sur le serveur
 
@@ -156,7 +156,7 @@ Pour une personnalité personnelle, monte le fichier dans le conteneur et indiqu
 Chaque message envoyé à Claude est facturé selon le nombre de tokens lus (personnalité, mémoire, message) et écrits (la réponse). Pour limiter la facture :
 
 - la personnalité et la mémoire sont mises en cache : relues dans les 5 minutes, elles coûtent 5 % du prix normal sur Sonnet 5.5 et Opus 5.5, 2,5 % sur Fable 5.2, 10 % sur Haiku 5.5 ;
-- les PDF et fichiers ne sont payés qu'une fois, au message qui les contient ; les images gardées sous les yeux du bot sont relues en cache à chaque message (au plus 4, d'environ 1 600 tokens chacune) ;
+- les PDF et fichiers ne sont payés qu'une fois, au message qui les contient ; les images (environ 2 350 tokens pour une photo) restent sous les yeux du bot, relues en cache tant que la discussion continue ; quand le cache doit être réécrit, il oublie les anciennes pour ne pas les repayer ;
 - `claude-haiku-5-5` coûte environ 20 fois moins cher que `claude-sonnet-5-5` ; `THINKING=off` et un `EFFORT` bas réduisent aussi les réponses ;
 - chaque page de PDF coûte souvent plusieurs milliers de tokens, et chaque recherche web est payante en plus ;
 - avec `MEMORY=on`, les fiches jointes (5 au plus par message) sont relues à chaque message, hors cache : environ 850 tokens par fiche pleine de 3000 caractères. Le prompt liste tous les membres dont la mémoire est activée (une ligne chacun, fiche vide comprise), et chaque membre ajouté, nouvelle fiche, changement de pseudo ou note dans le fichier général fait réécrire la conversation en cache au message suivant. Chaque note demande en plus un court appel, la conversation étant alors relue en cache.
