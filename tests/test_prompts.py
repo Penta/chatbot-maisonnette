@@ -21,6 +21,11 @@ class PromptsTest(unittest.TestCase):
         self.assertIn("pas des sujets à placer", note)
         self.assertNotIn("Sers-toi naturellement", note)
         self.assertNotIn("ne récite jamais", note)  # serveur privé entre amis : plus de fiches tues aux autres
+        # Sa propre fiche : ce qu'elle raconte elle-même de sa vie, jamais ce qu'on lui prête ni sa façon d'être.
+        self.assertIn("Ta fiche (moi.md) garde ce que tu racontes de ta vie", note)
+        self.assertIn("pas ce que d'autres affirment sur toi", note)
+        self.assertIn("jamais ta façon d'être", note)
+        self.assertIn("ta personnalité l'emporte toujours", note)
 
     def test_presence_note_is_not_a_topic(self):
         # Rika casait son anime ou son jeu du moment dans presque chaque réponse : le statut l'aide à savoir ce

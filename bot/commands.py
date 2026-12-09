@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 import discord
 from discord import app_commands
 
-from .memory_views import MemoryCard, member_target, see_user, server_target
+from .memory_views import MemoryCard, bot_target, member_target, see_user, server_target
 
 if TYPE_CHECKING:
     from .discord_bot import ChatBot
@@ -88,7 +88,8 @@ def bot_name(interaction: discord.Interaction) -> str:
 
 
 @app_commands.command(name="memoire", description="Voir, modifier ou effacer ce que le bot a retenu sur toi")
-@app_commands.describe(membre="Réservé aux administrateurs : la fiche d'un autre membre, ou son identifiant s'il est parti")
+# 100 caractères au plus (limite de Discord).
+@app_commands.describe(membre="Réservé aux admins : la fiche d'un autre membre ou du bot, ou l'identifiant d'un membre parti")
 @app_commands.guild_only()
 # discord.User plutôt que discord.Member : un membre parti du serveur reste accepté (Discord le résout par
 # son identifiant), pour que sa fiche puisse encore être effacée.
@@ -98,6 +99,9 @@ async def memory_command(interaction: discord.Interaction, membre: discord.User 
         await interaction.response.send_message(memory_off(bot), ephemeral=True)
         return
     target = membre or interaction.user
+    if target.id == bot.user.id:
+        await bot_memory(interaction, bot)
+        return
     if target.bot:
         await interaction.response.send_message("Les bots n'ont pas de fiche.", ephemeral=True)
         return
@@ -114,6 +118,17 @@ async def memory_command(interaction: discord.Interaction, membre: discord.User 
     card = MemoryCard(bot.memory, member_target(bot.memory, target, interaction.user.id),
                       interaction.user.id, bot_name(interaction))
     await card.send(interaction)
+
+
+async def bot_memory(interaction: discord.Interaction, bot: ChatBot) -> None:
+    """/memoire membre:@<bot> : la fiche du bot sur lui-même, réservée aux administrateurs comme le fichier
+    général (elle va aussi dans le prompt système), avec les mêmes boutons."""
+    if not interaction.permissions.administrator:
+        logger.info("/memoire sur le bot refusé pour %s", interaction.user)
+        await interaction.response.send_message(
+            f"Seuls les administrateurs peuvent voir la fiche de {bot_name(interaction)}.", ephemeral=True)
+        return
+    await MemoryCard(bot.memory, bot_target(), interaction.user.id, bot_name(interaction)).send(interaction)
 
 
 @app_commands.command(name="memoire-serveur", description="Voir ou modifier le fichier général du bot sur le serveur")

@@ -36,9 +36,10 @@ class NormalizeTest(unittest.TestCase):
                      "memories\\membres\\123.md"):
             self.assertEqual(MemoryStore._normalize(name), "membres/123.md", name)
         self.assertEqual(MemoryStore._normalize("memories/serveur.md"), "serveur.md")
+        self.assertEqual(MemoryStore._normalize("/memories/moi.md"), "moi.md")
 
     def test_no_way_out(self):
-        # Le reste est refusé par _check : seuls serveur.md et membres/<id>.md existent.
+        # Le reste est refusé par _check : seuls serveur.md, moi.md et membres/<id>.md existent.
         self.assertEqual(MemoryStore._normalize("memories/../registre.json"), "../registre.json")
 
 

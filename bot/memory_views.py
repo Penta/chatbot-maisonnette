@@ -14,8 +14,8 @@ from dataclasses import dataclass, field
 import discord
 
 from .members import MemberRegistry, display_name
-from .memory import (MAX_LINES, MAX_NICKNAME_LENGTH, MAX_NICKNAMES, NICKNAMES_LINE, NOT_SAVED, SERVER_FILE,
-                     MemoryStore)
+from .memory import (MAX_LINES, MAX_NICKNAME_LENGTH, MAX_NICKNAMES, NICKNAMES_LINE, NOT_SAVED, SELF_FILE,
+                     SERVER_FILE, MemoryStore)
 
 logger = logging.getLogger("chatbot.memory")
 
@@ -73,7 +73,8 @@ async def see_user(registry: MemberRegistry, user: discord.User | discord.Member
 
 @dataclass
 class Target:
-    """Fichier affiché : la fiche d'un membre, ou le fichier général (member_id=None)."""
+    """Fichier affiché : la fiche d'un membre, ou un fichier des administrateurs (member_id=None) : le fichier
+    général ou la fiche du bot sur lui-même (SELF_FILE), qui ont les mêmes boutons."""
     file: str
     member_id: int | None
     name: str = ""        # nom du membre
@@ -110,8 +111,15 @@ class MemoryCard:
     def memory_enabled(self) -> bool:
         return self.target.member_id is None or self.store.members.memory_enabled(self.target.member_id)
 
+    @property
+    def bot_file(self) -> bool:
+        """Fiche du bot sur lui-même (voir SELF_FILE)."""
+        return self.target.file == SELF_FILE
+
     def about(self) -> str:
-        """« sur toi », « sur Penta » ou « sur le serveur »."""
+        """« sur toi », « sur Penta », « sur le serveur » ou « sur sa propre vie »."""
+        if self.bot_file:
+            return "sur sa propre vie"
         if self.target.member_id is None:
             return "sur le serveur"
         return "sur toi" if self.target.is_self else f"sur {self.target.name}"
@@ -123,7 +131,9 @@ class MemoryCard:
         view = OwnerView(self.owner_id)
         if note:
             view.add_item(discord.ui.TextDisplay(note))
-        if self.target.member_id is None:
+        if self.bot_file:
+            title = f"Fiche mémoire de {self.bot_name}"
+        elif self.target.member_id is None:
             title = "Fichier général du serveur"
         else:
             title = "Ta fiche mémoire" if self.target.is_self else f"Fiche mémoire de {self.target.name}"
@@ -132,6 +142,9 @@ class MemoryCard:
         # sert avec tout le monde : avec MEMORY_DEFAULT=on, il n'a jamais vu la présentation d'ask_enable.
         footer = ([f"{self.bot_name} peut parler aux autres membres de ce qui est noté ici.", ADMINS_NOTE]
                   if self.target.member_id is not None and self.target.is_self else [])
+        if self.bot_file:  # l'administrateur sait ce qui doit s'y trouver, pour corriger une dérive
+            footer = [f"Ce que {self.bot_name} raconte de sa vie, noté pour ne pas se contredire. "
+                      f"Sa personnalité l'emporte toujours sur cette fiche."]
         color, pages = discord.Color.blurple(), 1
         if not self.memory_enabled:
             color, footer = discord.Color.light_grey(), []
@@ -174,7 +187,7 @@ class MemoryCard:
             if self.target.is_self:
                 write.append(button("Surnoms", self.ask_nicknames, discord.ButtonStyle.primary, "🏷️", disabled=off))
         buttons.append(button("Supprimer des lignes", self.choose_lines, emoji="✂️", disabled=not content))
-        buttons.append(button("Tout effacer" if self.target.member_id is None else "Effacer la fiche",
+        buttons.append(button("Tout effacer" if self.target.file == SERVER_FILE else "Effacer la fiche",
                               self.ask_erase, emoji="🗑️", disabled=not content))
         # Seul le membre lui-même active ou désactive la mémoire. Parti du serveur, il ne peut plus lancer
         # /memoire : un administrateur peut alors la désactiver à sa place, pour tout effacer.
@@ -303,7 +316,10 @@ class MemoryCard:
         await self.refresh(interaction, error or f"{len(indexes)} ligne{plural} supprimée{plural}.")
 
     async def ask_add(self, interaction: discord.Interaction) -> None:
-        title = "Ajouter au fichier général" if self.target.member_id is None else "Ajouter à ta fiche"
+        if self.bot_file:
+            title = f"Ajouter à la fiche de {self.bot_name}"
+        else:
+            title = "Ajouter au fichier général" if self.target.member_id is None else "Ajouter à ta fiche"
         await interaction.response.send_modal(TextModal(
             self, title, "Lignes à ajouter", self.store.add_lines,
             placeholder=f"Une information par ligne ({MAX_LINES} lignes au plus dans le fichier).",
@@ -320,7 +336,10 @@ class MemoryCard:
 
     async def ask_erase(self, interaction: discord.Interaction) -> None:
         # Seule la fiche est effacée (pas le fichier général, ni la conversation) : la question ne promet pas plus.
-        if self.target.member_id is None:
+        if self.bot_file:
+            question = (f"Effacer la fiche de {self.bot_name} ? C'est définitif. Seule la fiche est effacée : ce que "
+                        f"{self.bot_name} a raconté récemment reste dans la conversation, et peut encore lui revenir.")
+        elif self.target.member_id is None:
             question = "Effacer tout le fichier général du serveur ? C'est définitif."
         else:
             whose = "ta fiche" if self.target.is_self else f"la fiche de {self.target.name}"
@@ -508,3 +527,7 @@ def member_target(store: MemoryStore, member: discord.User | discord.Member, own
 
 def server_target() -> Target:
     return Target(SERVER_FILE, None)
+
+
+def bot_target() -> Target:
+    return Target(SELF_FILE, None)

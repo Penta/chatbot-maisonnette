@@ -11,6 +11,7 @@ Les versions les plus récentes sont en haut. Chaque entrée commence par un ré
 ### Changements
 
 - **Rika ramène moins souvent son anime, son jeu ou sa musique du moment dans la conversation.**
+- **Rika se souvient de ce qu'elle raconte sur sa vie et ne se contredit plus d'une semaine à l'autre.** Les administrateurs voient et corrigent sa fiche avec `/memoire membre:@Rika`.
 
 ---
 
