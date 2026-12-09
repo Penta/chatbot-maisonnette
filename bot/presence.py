@@ -30,6 +30,7 @@ import discord
 
 from .anime_history import AnimeHistory
 from .anime_history import available as available_episodes
+from .memory import ToolResult
 from .presence_sources import Game, PresenceSources, SourceError, Track
 
 if TYPE_CHECKING:
@@ -520,7 +521,12 @@ class PresenceManager:
     def watched(self, status: Status) -> None:
         """Retient un épisode d'anime (ou un film) regardé jusqu'au bout, pour reprendre la série à la suite."""
         if status.kind is Kind.ANIME and status.title:
-            self.anime_history.watched(status.title, status.episode)
+            self.anime_history.watched(status.title, status.episode, datetime.now(self.settings.timezone).date())
+
+    def anime_summary(self) -> ToolResult:
+        """Résultat de l'outil « mes_animes » de Claude : où le bot en est de ses séries, épisode en cours compris."""
+        watching = (self.status.title, self.status.episode) if self.status.kind is Kind.ANIME else None
+        return self.anime_history.summary(self.sources.anime, watching)
 
     async def set_status(self, status: Status, skipped: bool = False) -> None:
         """skipped : le statut précédent a été abandonné avant sa fin avec /skip."""

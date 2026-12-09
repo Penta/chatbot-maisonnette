@@ -11,7 +11,7 @@ Les versions les plus récentes sont en haut. Chaque entrée commence par un ré
 ### Changements
 
 - **Rika ramène moins souvent son anime, son jeu ou sa musique du moment dans la conversation.**
-- **Rika suit ses animes dans l'ordre, épisode après épisode** : elle reprend une série là où elle s'était arrêtée, et ne revoit pas une série finie.
+- **Rika suit ses animes dans l'ordre, épisode après épisode** : elle reprend une série là où elle s'était arrêtée, ne revoit pas une série finie, et sait dire où elle en est quand on le lui demande.
 - **Rika se souvient de ce qu'elle raconte sur sa vie et ne se contredit plus d'une semaine à l'autre.** Les administrateurs voient et corrigent sa fiche avec `/memoire membre:@Rika`.
 - **Chaque ligne des fiches est datée du mois où elle a été notée**, pour que Rika ne présente plus une vieille information comme récente.
 - **Les fiches retiennent l'essentiel, un seul fait par ligne** : plus de limite de 25 lignes, seule leur taille compte (`MEMORY_MEMBER_LIMIT`).

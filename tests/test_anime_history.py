@@ -3,10 +3,11 @@
 import json
 import tempfile
 import unittest
+from datetime import date
 from pathlib import Path
 from unittest import mock
 
-from bot.anime_history import LONG_SERIES, MAX_IN_PROGRESS, AnimeHistory
+from bot.anime_history import LONG_SERIES, MAX_IN_PROGRESS, SHOWN_FINISHED, AnimeHistory
 from bot.presence_sources import Anime
 
 FRIEREN = Anime("Frieren", 28, 24)
@@ -104,6 +105,13 @@ class AnimeHistoryTest(unittest.TestCase):
         self.assertEqual(history.seen("Frieren"), 2)
         self.assertEqual(history.in_progress([]), [FRIEREN])  # infos gardées, même hors du top
 
+    def test_day_of_the_last_episode_kept(self):
+        self.watch(FRIEREN)
+        self.history.watched("Frieren", 1, date(2026, 12, 9))
+        self.assertEqual(AnimeHistory(self.path).series["Frieren"]["last"], "2026-12-09")
+        self.history.start(FRIEREN)  # tiré de nouveau : le jour reste
+        self.assertEqual(self.history.series["Frieren"]["last"], "2026-12-09")
+
     def test_damaged_file_or_entry_ignored(self):
         self.path.write_text("pas du json", encoding="utf-8")
         with self.assertLogs("chatbot.presence", "WARNING"):
@@ -114,6 +122,55 @@ class AnimeHistoryTest(unittest.TestCase):
             history = AnimeHistory(self.path)
         self.assertEqual(list(history.series), ["Frieren"])
         self.assertEqual(history.seen("Frieren"), 3)
+
+
+class SummaryTest(unittest.TestCase):
+    """Outil « mes_animes » : « Tu en es où dans One Piece ? » trouve une vraie réponse."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.history = AnimeHistory(Path(self._tmp.name) / "anime_history.json")
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def watch(self, anime: Anime, last: int, day: date) -> None:
+        self.history.start(anime)
+        self.history.watched(anime.title, last, day)
+
+    def test_nothing_watched_yet(self):
+        self.assertEqual(self.history.summary([]).content, "Tu n'as encore regardé aucun anime.")
+
+    def test_series_by_state_most_recent_first(self):
+        self.watch(ONE_PIECE, 142, date(2026, 12, 9))
+        self.watch(FRIEREN, 7, date(2026, 12, 1))
+        self.watch(DANDADAN, 12, date(2026, 11, 20))
+        self.watch(Anime("Saison en cours", 6, 24, airing=True), 6, date(2026, 12, 5))
+        self.history.start(MOVIE)
+        self.history.watched(MOVIE.title, None, date(2026, 11, 2))
+        self.history.start(NARUTO)  # commencé, premier épisode coupé
+        text = self.history.summary([ONE_PIECE, FRIEREN], watching=("One Piece", 143)).content
+        self.assertEqual(text.split("\n\n"), [
+            "Tes vrais visionnages :",
+            "Séries en cours :\n"
+            "- One Piece : vu jusqu'à l'épisode 142 sur 1100, le 09/12/2026, en cours de diffusion ; "
+            "en ce moment, tu regardes l'épisode 143\n"
+            "- Frieren : vu jusqu'à l'épisode 7 sur 28, le 01/12/2026\n"
+            "- Naruto : commencée (220 épisodes), aucun vu en entier",
+            "À jour, en attente de nouveaux épisodes :\n"
+            "- Saison en cours : à jour, épisode 6 vu (le dernier sorti), le 05/12/2026",
+            "Terminés (les 10 plus récents au plus) :\n"
+            "- Dandadan : terminée, 12 épisodes, le 20/11/2026\n"
+            "- Kimi no Na wa. (film) : vu, le 02/11/2026",
+        ])
+
+    def test_only_the_last_finished_series(self):
+        for i in range(SHOWN_FINISHED + 3):
+            self.watch(Anime(f"Série {i:02d}", 1, 24), 1, date(2026, 11, 1 + i))
+        text = self.history.summary([]).content
+        self.assertIn(f"Série {SHOWN_FINISHED + 2:02d}", text)  # la plus récente
+        self.assertNotIn("Série 00", text)
+        self.assertEqual(text.count(": terminée"), SHOWN_FINISHED)
 
 
 if __name__ == "__main__":

@@ -5,11 +5,13 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
 import anthropic
 
+from .anime_history import ANIME_TOOL, MAX_ANIME_CALLS
 from .config import Settings
 from .emojis import DISCORD_EMOJI, SHORT_EMOJI
 from .errors import UserFacingError
@@ -55,6 +57,10 @@ class Answer:
 
 
 class ClaudeClient:
+    # Outil « mes_animes » (voir anime_history.py) : branché par le bot quand le statut Discord est activé
+    # (PresenceManager.anime_summary), sinon absent. Toujours le même d'un appel à l'autre : le cache est préservé.
+    anime_summary: Callable[[], ToolResult] | None = None
+
     def __init__(self, settings: Settings, memory: MemoryStore | None = None):
         self.settings = settings
         self.memory = memory  # None : mémoire des membres désactivée
@@ -230,6 +236,9 @@ class ClaudeClient:
         if own_messages:
             tools.append(OWN_MESSAGES_TOOL)
             limits[OWN_MESSAGES_TOOL["name"]] = MAX_MESSAGE_ACTIONS
+        if self.anime_summary:
+            tools.append(ANIME_TOOL)
+            limits[ANIME_TOOL["name"]] = MAX_ANIME_CALLS
         if tools:
             params["tools"] = tools
 
@@ -304,7 +313,7 @@ class ClaudeClient:
 
     async def _run_tools(self, response, done: dict[str, int], limits: dict[str, int],
                          own_messages: OwnMessages | None) -> tuple[list[dict], int]:
-        """Exécute les appels aux outils du bot (« memoire », « mes_messages ») d'une réponse. Renvoie leurs
+        """Exécute les appels aux outils du bot (« memoire », « mes_messages », « mes_animes ») d'une réponse. Renvoie leurs
         résultats, à envoyer tous dans un même message comme l'exige l'API, et le nombre d'appels refusés
         (outil inconnu ou limite atteinte).
         done : opérations déjà faites pour cette réponse, par outil (mis à jour) ; limits : leur maximum."""
@@ -322,6 +331,8 @@ class ClaudeClient:
                 refused += 1
             elif block.name == MEMORY_TOOL["name"]:
                 result = await self.memory.run(block.input)
+            elif block.name == ANIME_TOOL["name"]:
+                result = self.anime_summary()
             else:
                 result = await own_messages.run(block.input)
             done[block.name] = done.get(block.name, 0) + 1

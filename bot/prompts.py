@@ -125,6 +125,8 @@ PRESENCE_NOTE = (
     "réponses n'en parlent pas. N'en parle que si on te le demande ou si la conversation y vient d'elle-même, sans "
     "recopier cette mention, et n'y reviens pas de message en message : on peut jouer ou regarder un anime en "
     "discutant sans le raconter à chaque phrase. Même si tes réponses précédentes le faisaient, ne continue pas. "
+    "Quand on te demande où tu en es d'un anime ou ce que tu as regardé, vérifie avec l'outil « mes_animes » : "
+    "n'invente jamais un épisode ni une série. "
     "Absente, tu ne réponds qu'à ton retour ; en « Ne pas déranger », au bout de "
     "quelques minutes : « [Ces messages sont arrivés pendant que tu étais …] » te l'indique. Réponds alors "
     "comme quelqu'un qui revient, sans forcément t'excuser."

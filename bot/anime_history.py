@@ -7,7 +7,8 @@ Bleach occuperaient toutes les places pendant des années). Une série finie n'e
 diffusion revient quand de nouveaux épisodes sortent. Un épisode ne compte comme vu que s'il est allé jusqu'au bout
 (voir PresenceManager._step) : après un /skip ou la nuit, il est repris.
 
-Gardé dans anime_history.json, avec de quoi continuer une série sortie depuis du top d'AniList.
+Gardé dans anime_history.json, avec de quoi continuer une série sortie depuis du top d'AniList. Claude le
+consulte avec l'outil « mes_animes » (voir summary) quand on lui demande où il en est.
 """
 
 from __future__ import annotations
@@ -15,9 +16,11 @@ from __future__ import annotations
 import json
 import logging
 import random
+from datetime import date
 from pathlib import Path
 
 from .files import write_atomic
+from .memory import ToolResult
 from .presence_sources import Anime
 
 logger = logging.getLogger("chatbot.presence")
@@ -26,6 +29,20 @@ DEFAULT_EPISODES = 12  # épisodes disponibles quand AniList ne le précise pas
 CONTINUE_CHANCE = 2 / 3  # chances de continuer une série en cours plutôt que d'en commencer une
 MAX_IN_PROGRESS = 3  # séries en cours au plus : au-delà, il en finit une avant d'en commencer une autre
 LONG_SERIES = 60  # épisodes au-delà desquels une série est longue : une seule en cours à la fois
+SHOWN_FINISHED = 10  # séries terminées données par l'outil « mes_animes », les plus récentes
+
+# Outil de Claude : où il en est de ses séries. Consulté seulement quand on lui en parle : dans le prompt, la liste
+# changerait à chaque épisode fini et ferait réécrire tout le cache, conversation comprise.
+ANIME_TOOL = {
+    "name": "mes_animes",
+    "description": (
+        "Où tu en es vraiment de tes animes : séries en cours (dernier épisode vu en entier), séries à jour en "
+        "attente de nouveaux épisodes, et dernières séries terminées. Utilise-le quand on te demande où tu en es "
+        "d'un anime ou ce que tu as regardé, au lieu d'inventer."
+    ),
+    "input_schema": {"type": "object", "properties": {}, "additionalProperties": False},
+}
+MAX_ANIME_CALLS = 2  # appels à l'outil au plus par réponse
 
 
 def available(anime: Anime) -> int:
@@ -36,7 +53,8 @@ def available(anime: Anime) -> int:
 class AnimeHistory:
     def __init__(self, path: Path):
         self.path = path
-        # Titre → infos de l'anime au dernier tirage et dernier épisode vu (« seen » : 0 si aucun encore).
+        # Titre → infos de l'anime au dernier tirage, dernier épisode vu (« seen » : 0 si aucun encore) et jour où
+        # il l'a été (« last », AAAA-MM-JJ, None avant le premier).
         self.series: dict[str, dict] = self._load()
 
     def seen(self, title: str) -> int:
@@ -70,20 +88,60 @@ class AnimeHistory:
     def start(self, anime: Anime) -> None:
         """Retient la série tirée, avec ses infos à jour : il pourra la continuer même sortie du top d'AniList."""
         self.series[anime.title] = {"episodes": anime.episodes, "duration": anime.duration, "movie": anime.movie,
-                                    "airing": anime.airing, "seen": self.seen(anime.title)}
+                                    "airing": anime.airing, "seen": self.seen(anime.title),
+                                    "last": (self.series.get(anime.title) or {}).get("last")}
         self.save()
 
-    def watched(self, title: str, episode: int | None) -> None:
-        """Épisode vu jusqu'au bout (None : le film entier). Un anime tiré avant cet historique est ignoré : rien ne
-        dit qu'il avait vu les épisodes d'avant."""
+    def watched(self, title: str, episode: int | None, day: date | None = None) -> None:
+        """Épisode vu jusqu'au bout (None : le film entier), ce jour-là (day, heure locale ; aujourd'hui par
+        défaut). Un anime tiré avant cet historique est ignoré : rien ne dit qu'il avait vu les épisodes d'avant."""
         entry = self.series.get(title)
         if entry is None:
             return
         entry["seen"] = max(entry["seen"], episode or 1)
+        entry["last"] = (day or date.today()).isoformat()
         anime = self._stored(title)
         if entry["seen"] >= available(anime):
             logger.info("Anime : « %s » %s.", title, "à jour" if anime.airing else "terminé")
         self.save()
+
+    def summary(self, sources: list[Anime], watching: tuple[str, int | None] | None = None) -> ToolResult:
+        """Résultat de l'outil « mes_animes » : séries en cours, à jour, puis terminées, les plus récentes d'abord.
+        sources : le top d'AniList (épisodes sortis à jour) ; watching : anime et épisode du statut en cours."""
+        current = {anime.title: anime for anime in sources}
+        ongoing, caught_up, finished = [], [], []
+        for title, entry in sorted(self.series.items(), key=lambda item: item[1]["last"] or "", reverse=True):
+            anime = current.get(title) or self._stored(title)
+            seen = entry["seen"]
+            day = f", le {date.fromisoformat(entry['last']):%d/%m/%Y}" if entry["last"] else ""
+            now = ""
+            if watching and watching[0] == title:
+                now = (f" ; en ce moment, tu regardes l'épisode {watching[1]}" if watching[1]
+                       else " ; tu le regardes en ce moment")
+            if anime.movie:
+                state = f"vu{day}" if seen else "pas encore vu en entier"
+                (finished if seen else ongoing).append(f"- {title} (film) : {state}{now}")
+            elif seen < available(anime):
+                total = f" sur {anime.episodes}" if anime.episodes else ""
+                airing = ", en cours de diffusion" if anime.airing else ""
+                progress = (f"vu jusqu'à l'épisode {seen}{total}{day}" if seen
+                            else f"commencée ({available(anime)} épisodes), aucun vu en entier")
+                ongoing.append(f"- {title} : {progress}{airing}{now}")
+            elif anime.airing:
+                caught_up.append(f"- {title} : à jour, épisode {seen} vu (le dernier sorti){day}")
+            else:
+                finished.append(f"- {title} : terminée, {seen} épisodes{day}")
+        parts = []
+        if ongoing:
+            parts.append("Séries en cours :\n" + "\n".join(ongoing))
+        if caught_up:
+            parts.append("À jour, en attente de nouveaux épisodes :\n" + "\n".join(caught_up))
+        if finished:
+            parts.append(f"Terminés (les {SHOWN_FINISHED} plus récents au plus) :\n"
+                         + "\n".join(finished[:SHOWN_FINISHED]))
+        if not parts:
+            return ToolResult("Tu n'as encore regardé aucun anime.")
+        return ToolResult("Tes vrais visionnages :\n\n" + "\n\n".join(parts))
 
     def save(self) -> None:
         try:
@@ -110,9 +168,11 @@ class AnimeHistory:
         for title, entry in data.items():
             try:
                 episodes = entry.get("episodes")
+                last = entry.get("last")
                 series[title] = {"episodes": int(episodes) if episodes is not None else None,
                                  "duration": int(entry["duration"]), "movie": bool(entry.get("movie", False)),
-                                 "airing": bool(entry.get("airing", False)), "seen": int(entry["seen"])}
+                                 "airing": bool(entry.get("airing", False)), "seen": int(entry["seen"]),
+                                 "last": date.fromisoformat(last).isoformat() if last is not None else None}
             except (AttributeError, KeyError, TypeError, ValueError) as exc:
                 logger.warning("%s : entrée « %s » illisible, ignorée (%s)", self.path, title, exc)
         return series

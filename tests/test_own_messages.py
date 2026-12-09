@@ -9,6 +9,7 @@ from unittest import mock
 
 import discord
 
+from bot.anime_history import ANIME_TOOL
 from bot.claude_client import LIMIT_NOTE, ClaudeClient
 from bot.discord_bot import ChatBot
 from bot.history import OWN_DELETED_MARKER, OWN_EDITED_MARKER, ConversationHistory
@@ -303,6 +304,25 @@ class ClaudeToolTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.client.memory.run.await_count, 2)
         choices = [call.kwargs.get("tool_choice") for call in self.create.await_args_list]
         self.assertEqual(choices, [None, None, None])
+
+    async def test_anime_tool(self):
+        # Statut Discord activé : « mes_animes » rejoint les outils, et son appel renvoie le vrai historique.
+        self.client.anime_summary = mock.Mock(return_value=ToolResult("One Piece : épisode 142"))
+        usage = SimpleNamespace(input_tokens=1, output_tokens=1, cache_creation_input_tokens=0,
+                                cache_read_input_tokens=0, server_tool_use=None)
+
+        async def check_then_answer(**params):
+            if len(params["messages"]) == 1:
+                call = SimpleNamespace(type="tool_use", id="appel", name=ANIME_TOOL["name"], input={})
+                return SimpleNamespace(stop_reason="tool_use", model="modele", usage=usage, content=[call])
+            return SimpleNamespace(stop_reason="end_turn", model="modele", usage=usage,
+                                   content=[SimpleNamespace(type="text", text="j'en suis au 142")])
+        self.create.side_effect = check_then_answer
+        answer = await self.client.ask([], [("tu en es où dans One Piece ?", [])], own_messages=self.own)
+        self.assertEqual(answer.text, "j'en suis au 142")
+        self.assertEqual(self.create.await_args_list[0].kwargs["tools"], [OWN_MESSAGES_TOOL, ANIME_TOOL])
+        result = self.create.await_args_list[1].kwargs["messages"][-1]["content"][0]
+        self.assertEqual((result["type"], result["content"]), ("tool_result", "One Piece : épisode 142"))
 
     async def test_no_tool_without_channel(self):
         self.tool_calls = 0

@@ -44,6 +44,8 @@ class PromptsTest(unittest.TestCase):
         self.assertIn("Même si tes réponses précédentes le faisaient, ne continue pas", PRESENCE_NOTE)
         self.assertNotIn("Parles-en naturellement", PRESENCE_NOTE)
         self.assertIn("« [ton statut Discord : …] »", PRESENCE_NOTE)  # le format de la ligne ajoutée aux messages
+        # « Tu en es où dans One Piece ? » : elle vérifie dans son vrai historique au lieu d'inventer.
+        self.assertIn("vérifie avec l'outil « mes_animes »", PRESENCE_NOTE)
 
     def test_thought_status_asks_for_mood_not_activity(self):
         # Le statut « pensée » décrivait parfois une activité (« Lis un manga ») au lieu d'une humeur.

@@ -272,6 +272,8 @@ class ChatBot(commands.Bot):
         self.config_error: str | None = None  # salon dédié inutilisable : main.py sort en erreur
         self._memory_warning = memory_warning(settings) if self.memory else None
         self.presence = PresenceManager(self, self.claude, settings) if settings.presence else None
+        if self.presence:  # outil « mes_animes » : où Rika en est de ses séries (voir anime_history.py)
+            self.claude.anime_summary = self.presence.anime_summary
         # Messages spontanés (voir spontaneous.py) : ils naissent des statuts, rien sans eux.
         self.spontaneous = None
         if self.presence and settings.spontaneous_per_day:

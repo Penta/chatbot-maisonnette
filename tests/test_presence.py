@@ -282,6 +282,12 @@ class DrawAnimeTest(unittest.IsolatedAsyncioTestCase):
         program = await self.manager.draw()
         self.assertEqual(program, [(Status(Kind.ANIME, title="Byousoku 5 Centimeter"), 3 * 21 * 60)])
 
+    async def test_summary_marks_the_current_episode(self):
+        # Outil « mes_animes » : l'épisode du statut en cours y figure.
+        self.manager.status = (await self.draw(Anime("Frieren", 28, 24)))[0]
+        self.assertIn("Frieren : commencée (28 épisodes), aucun vu en entier ; en ce moment, tu regardes l'épisode 1",
+                      self.manager.anime_summary().content)
+
     async def test_series_with_one_aired_episode_keeps_its_number(self):
         self.assertEqual(await self.draw(Anime("Nouvelle saison", 1, 24, airing=True)),
                          [Status(Kind.ANIME, title="Nouvelle saison", episode=1, episodes=1, airing=True)])
@@ -610,6 +616,7 @@ class RestoreTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(manager.anime_history.seen("Frieren"), 0)
         await self.step(manager, T0 + timedelta(minutes=11))
         self.assertEqual(manager.anime_history.seen("Frieren"), 3)
+        self.assertEqual(manager.anime_history.series["Frieren"]["last"], "2026-11-03")  # jour à Paris
         manager.bot = mock.Mock()
         draw = mock.AsyncMock(return_value=[(Status(Kind.ONLINE), 600)])
         with mock.patch.object(manager, "draw", draw), mock.patch.object(manager, "apply", mock.AsyncMock()), \
