@@ -7,7 +7,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from bot.claude_client import ClaudeClient
-from bot.prompts import CUSTOM_STATUS_REQUESTS, DEFAULT_PERSONALITY, MEMBER_MEMORY_NOTE
+from bot.prompts import CUSTOM_STATUS_REQUESTS, DEFAULT_PERSONALITY, MEMBER_MEMORY_NOTE, PRESENCE_NOTE
 
 
 class PromptsTest(unittest.TestCase):
@@ -21,6 +21,15 @@ class PromptsTest(unittest.TestCase):
         self.assertIn("pas des sujets à placer", note)
         self.assertNotIn("Sers-toi naturellement", note)
         self.assertNotIn("ne récite jamais", note)  # serveur privé entre amis : plus de fiches tues aux autres
+
+    def test_presence_note_is_not_a_topic(self):
+        # Rika casait son anime ou son jeu du moment dans presque chaque réponse : le statut l'aide à savoir ce
+        # qu'elle fait, sans l'inviter à en parler dès que « c'est pertinent ».
+        self.assertIn("pas comme un sujet à placer", PRESENCE_NOTE)
+        self.assertIn("la plupart de tes réponses n'en parlent pas", PRESENCE_NOTE)
+        self.assertIn("Même si tes réponses précédentes le faisaient, ne continue pas", PRESENCE_NOTE)
+        self.assertNotIn("Parles-en naturellement", PRESENCE_NOTE)
+        self.assertIn("« [ton statut Discord : …] »", PRESENCE_NOTE)  # le format de la ligne ajoutée aux messages
 
     def test_thought_status_asks_for_mood_not_activity(self):
         # Le statut « pensée » décrivait parfois une activité (« Lis un manga ») au lieu d'une humeur.
