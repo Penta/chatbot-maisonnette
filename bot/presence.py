@@ -9,7 +9,8 @@ quelques minutes (voir wait_turn). S'il était en pleine conversation dans son s
 d'abord qu'il s'absente (voir departure_note et ChatBot.on_status_change).
 
 Le statut en cours est gardé dans presence_state.json : après un redémarrage, le bot le reprend
-là où il en serait s'il ne s'était pas arrêté (voir restore).
+là où il en serait s'il ne s'était pas arrêté (voir restore). Les animes sont suivis dans l'ordre, série par
+série (voir anime_history.py).
 """
 
 from __future__ import annotations
@@ -27,6 +28,8 @@ from typing import TYPE_CHECKING
 
 import discord
 
+from .anime_history import AnimeHistory
+from .anime_history import available as available_episodes
 from .presence_sources import Game, PresenceSources, SourceError, Track
 
 if TYPE_CHECKING:
@@ -50,7 +53,6 @@ DND_REPLY_MINUTES = (5, 15)  # délai de réponse en « Ne pas déranger »
 # Durée de chaque statut, tirée au sort entre ces bornes.
 ANIME_EPISODES = (1, 5)
 MUSIC_TRACKS = (6, 20)
-DEFAULT_ANIME_EPISODES = 12  # épisodes disponibles quand AniList ne le précise pas
 MINUTES = {  # en minutes
     "jeu": (45, 120),
     "en_ligne": (15, 45),
@@ -81,6 +83,8 @@ class Status:
     track: Track | None = None  # musique en cours
     episode: int | None = None  # épisode en cours (None pour un film)
     details: str | None = None  # présentation du jeu, pour Claude uniquement
+    episodes: int | None = None  # épisodes de l'anime sortis jusqu'ici (None : inconnu)
+    airing: bool = False  # anime en cours de diffusion : son dernier épisode sorti n'est pas la fin
 
     def activity(self) -> discord.BaseActivity | None:
         if self.kind is Kind.ANIME:
@@ -119,8 +123,19 @@ class Status:
         """Ce que fait le bot, vu de lui-même (None : en ligne, sans activité)."""
         reason = f" (statut affiché : « {self.title} »)" if self.title else ""
         if self.kind is Kind.ANIME:
-            episode = f"l'épisode {self.episode} de " if self.episode else ""
-            return f"tu regardes {episode}l'anime « {self.title} »"
+            if not self.episode:  # film
+                return f"tu regardes l'anime « {self.title} »"
+            # Les séries se regardent dans l'ordre depuis l'épisode 1 (voir anime_history.py).
+            total = f" sur {self.episodes}" if self.episodes else ""
+            if self.episode == 1:
+                seen = "tu commences la série"
+            elif self.episode == 2:
+                seen = "tu as déjà vu le premier"
+            else:
+                seen = f"tu as déjà vu les {self.episode - 1} précédents"
+            if self.episode == self.episodes:
+                seen += ", et c'est le dernier sorti pour l'instant" if self.airing else ", et c'est le dernier"
+            return f"tu regardes l'épisode {self.episode}{total} de l'anime « {self.title} » ({seen})"
         if self.kind is Kind.MUSIC:
             return f"tu écoutes « {self.track.title} » de {self.track.artist}"
         if self.kind is Kind.GAME:
@@ -156,14 +171,16 @@ class Status:
 
     def to_dict(self) -> dict:
         data = {"kind": self.kind.value, "title": self.title, "episode": self.episode, "details": self.details,
-                "track": asdict(self.track) if self.track else None}
+                "track": asdict(self.track) if self.track else None, "episodes": self.episodes,
+                "airing": self.airing or None}
         return {key: value for key, value in data.items() if value is not None}
 
     @classmethod
     def from_dict(cls, data: dict) -> Status:
         track = Track(**data["track"]) if data.get("track") else None
         return cls(Kind(data["kind"]), title=data.get("title"), track=track,
-                   episode=data.get("episode"), details=data.get("details"))
+                   episode=data.get("episode"), details=data.get("details"), episodes=data.get("episodes"),
+                   airing=bool(data.get("airing", False)))
 
 
 # Un statut et sa durée en secondes. Un anime ou une musique en enchaîne plusieurs (un par épisode
@@ -195,6 +212,7 @@ class PresenceManager:
         self.recent_custom: deque[str] = deque(maxlen=RECENT_CUSTOM_STATUSES)
         self.recent_kinds: deque[Kind] = deque(maxlen=len(RECENT_KIND_FACTORS))  # derniers types tirés
         self.state_file = settings.history_file.with_name("presence_state.json")
+        self.anime_history = AnimeHistory(settings.history_file.with_name("anime_history.json"))
         self._tasks: list[asyncio.Task] = []
         self._changed = asyncio.Event()  # déclenché à chaque changement de statut (voir wait_turn)
         self._step_lock = asyncio.Lock()  # /skip et la boucle ne changent pas le statut en même temps
@@ -256,9 +274,11 @@ class PresenceManager:
             if self.next_hour(saved_at.astimezone(self.settings.timezone), night[0]) <= now:
                 return  # une nuit est passée depuis : le statut s'est arrêté avec elle
         while step_end <= now and program:
+            self.watched(status)  # fini pendant l'arrêt
             status, seconds = program.pop(0)
             step_end += timedelta(seconds=seconds)
         if step_end <= now:
+            self.watched(status)
             return
         self.status, self.program, self.step_end, self.status_end = status, program, step_end, status_end
         logger.info("Statut d'avant le redémarrage repris : %s, encore %s.", status.describe() or "en ligne",
@@ -278,7 +298,8 @@ class PresenceManager:
             speed = self.settings.presence_speed
             total = format_duration((self.status_end - now).total_seconds() * speed)
             if not self.program:
-                if self.status.kind is Kind.ANIME and self.status.episode:
+                # Dernier de la série : describe le dit déjà.
+                if self.status.kind is Kind.ANIME and self.status.episode and self.status.episode != self.status.episodes:
                     description += " (le dernier épisode que tu comptes regarder)"
                 elif self.status.kind is Kind.MUSIC:
                     description += " (le dernier morceau que tu comptes écouter)"
@@ -394,6 +415,8 @@ class PresenceManager:
         night = self.settings.presence_night
         now = datetime.now(UTC)
         local = now.astimezone(self.settings.timezone)
+        if now >= self.step_end and not skipped:
+            self.watched(self.status)  # allé jusqu'au bout : ni coupé par la nuit, ni abandonné avec /skip
 
         if self.is_night(local):
             if self.status.kind is not Kind.NIGHT:
@@ -436,14 +459,13 @@ class PresenceManager:
         speed = self.settings.presence_speed
 
         if kind is Kind.ANIME:
-            anime = self.pick(self.sources.anime, lambda a: a.title == self.status.title)
+            anime, first = self.anime_history.choose(self.sources.anime)
+            self.anime_history.start(anime)
             if anime.movie:  # un film en plusieurs parties dure le temps de toutes ses parties
                 return [(Status(kind, title=anime.title), (anime.episodes or 1) * anime.duration * 60 / speed)]
-            available_episodes = anime.episodes or DEFAULT_ANIME_EPISODES
-            count = min(random.randint(*ANIME_EPISODES), available_episodes)
-            first = random.randint(1, available_episodes - count + 1)
-            return [(Status(kind, title=anime.title, episode=n), anime.duration * 60 / speed)
-                    for n in range(first, first + count)]
+            count = min(random.randint(*ANIME_EPISODES), available_episodes(anime) - first + 1)
+            return [(Status(kind, title=anime.title, episode=n, episodes=anime.episodes, airing=anime.airing),
+                     anime.duration * 60 / speed) for n in range(first, first + count)]
 
         if kind is Kind.MUSIC:
             count = min(random.randint(*MUSIC_TRACKS), len(self.sources.music))
@@ -495,10 +517,10 @@ class PresenceManager:
             return bool(self.sources.games)
         return True
 
-    @staticmethod
-    def pick(items: list, is_current):
-        """Élément au hasard, différent de l'actuel quand c'est possible."""
-        return random.choice([item for item in items if not is_current(item)] or items)
+    def watched(self, status: Status) -> None:
+        """Retient un épisode d'anime (ou un film) regardé jusqu'au bout, pour reprendre la série à la suite."""
+        if status.kind is Kind.ANIME and status.title:
+            self.anime_history.watched(status.title, status.episode)
 
     async def set_status(self, status: Status, skipped: bool = False) -> None:
         """skipped : le statut précédent a été abandonné avant sa fin avec /skip."""

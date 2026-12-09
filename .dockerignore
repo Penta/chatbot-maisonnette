@@ -13,6 +13,7 @@
 **/conversation_history.json*
 **/presence_sources.json
 **/presence_state.json
+**/anime_history.json*
 **/spontaneous_messages.json*
 **/waiting_messages.json*
 **/slash_commands.sha256

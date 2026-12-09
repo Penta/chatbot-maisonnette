@@ -1,0 +1,120 @@
+"""Tests de l'historique des animes du statut Discord. Lancer depuis la racine du projet : python -m unittest"""
+
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from bot.anime_history import LONG_SERIES, MAX_IN_PROGRESS, AnimeHistory
+from bot.presence_sources import Anime
+
+FRIEREN = Anime("Frieren", 28, 24)
+DANDADAN = Anime("Dandadan", 12, 24)
+ONE_PIECE = Anime("One Piece", 1100, 24, airing=True)
+NARUTO = Anime("Naruto", 220, 23)
+MOVIE = Anime("Kimi no Na wa.", 1, 106, movie=True)
+
+
+class AnimeHistoryTest(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.path = Path(self._tmp.name) / "anime_history.json"
+        self.history = AnimeHistory(self.path)
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def choose(self, sources: list[Anime], continue_roll: float = 0.0) -> tuple[Anime, int]:
+        """continue_roll : tirage comparé à CONTINUE_CHANCE (0 : continuer une série en cours, 1 : en commencer une)."""
+        with mock.patch("bot.anime_history.random.random", return_value=continue_roll):
+            anime, first = self.history.choose(sources)
+        self.history.start(anime)
+        return anime, first
+
+    def watch(self, anime: Anime, *episodes: int) -> None:
+        self.history.start(anime)
+        for episode in episodes:
+            self.history.watched(anime.title, episode)
+
+    def test_new_series_starts_at_the_first_episode(self):
+        self.assertEqual(self.choose([FRIEREN]), (FRIEREN, 1))
+
+    def test_series_in_progress_goes_on_at_the_next_episode(self):
+        self.watch(FRIEREN, 1, 2, 3, 4, 5, 6, 7)
+        self.assertEqual(self.choose([FRIEREN, DANDADAN], continue_roll=0.0), (FRIEREN, 8))
+
+    def test_sometimes_starts_another_series(self):
+        self.watch(FRIEREN, 1, 2)
+        self.assertEqual(self.choose([FRIEREN, DANDADAN], continue_roll=0.99), (DANDADAN, 1))
+
+    def test_finished_series_not_watched_again(self):
+        self.watch(DANDADAN, *range(1, 13))
+        self.assertEqual(self.choose([DANDADAN, FRIEREN], continue_roll=0.0), (FRIEREN, 1))
+
+    def test_episode_cut_short_is_watched_again(self):
+        # Tiré mais coupé (/skip, nuit) : l'épisode n'est pas compté, la série reprend au même.
+        self.history.start(FRIEREN)
+        self.assertEqual(self.choose([FRIEREN, DANDADAN], continue_roll=0.0), (FRIEREN, 1))
+
+    def test_no_new_series_beyond_the_maximum(self):
+        series = [Anime(f"Série {i}", 12, 24) for i in range(MAX_IN_PROGRESS + 1)]
+        for anime in series[:MAX_IN_PROGRESS]:
+            self.watch(anime, 1)
+        anime, first = self.choose(series, continue_roll=0.99)
+        self.assertIn(anime, series[:MAX_IN_PROGRESS])
+        self.assertEqual(first, 2)
+
+    def test_one_long_series_at_a_time(self):
+        # One Piece en cours : pas de Naruto en même temps, mais une série courte reste possible.
+        self.assertGreater(NARUTO.episodes, LONG_SERIES)
+        self.watch(ONE_PIECE, 1, 2, 3)
+        self.assertEqual(self.choose([ONE_PIECE, NARUTO], continue_roll=0.99), (ONE_PIECE, 4))
+        self.assertEqual(self.choose([ONE_PIECE, NARUTO, FRIEREN], continue_roll=0.99), (FRIEREN, 1))
+
+    def test_airing_series_comes_back_with_new_episodes(self):
+        aired = Anime("Saison en cours", 6, 24, airing=True)
+        self.watch(aired, *range(1, 7))
+        self.assertEqual(self.history.in_progress([aired]), [])  # à jour : elle attend la suite
+        self.assertEqual(self.choose([Anime("Saison en cours", 8, 24, airing=True)], continue_roll=0.0)[1], 7)
+
+    def test_series_out_of_the_top_can_be_continued(self):
+        self.watch(FRIEREN, 1, 2)
+        self.assertEqual(self.choose([DANDADAN], continue_roll=0.0), (FRIEREN, 3))
+
+    def test_movie_seen_once(self):
+        self.watch(MOVIE)
+        self.assertEqual(self.history.in_progress([MOVIE]), [MOVIE])
+        self.history.watched(MOVIE.title, None)
+        self.assertEqual(self.history.in_progress([MOVIE]), [])
+
+    def test_everything_seen_starts_one_again(self):
+        self.watch(DANDADAN, *range(1, 13))
+        self.assertEqual(self.choose([DANDADAN]), (DANDADAN, 1))
+        self.assertEqual(self.history.seen(DANDADAN.title), 0)
+
+    def test_status_drawn_before_the_history_ignored(self):
+        # Épisode 7 tiré au hasard par l'ancienne version : rien ne dit que les 6 premiers ont été vus.
+        self.history.watched("Frieren", 7)
+        self.assertEqual(self.history.series, {})
+
+    def test_kept_after_restart(self):
+        self.watch(FRIEREN, 1, 2)
+        history = AnimeHistory(self.path)
+        self.assertEqual(history.seen("Frieren"), 2)
+        self.assertEqual(history.in_progress([]), [FRIEREN])  # infos gardées, même hors du top
+
+    def test_damaged_file_or_entry_ignored(self):
+        self.path.write_text("pas du json", encoding="utf-8")
+        with self.assertLogs("chatbot.presence", "WARNING"):
+            self.assertEqual(AnimeHistory(self.path).series, {})
+        self.path.write_text(json.dumps({"Frieren": {"episodes": 28, "duration": 24, "seen": 3},
+                                         "Abîmé": {"seen": "beaucoup"}}), encoding="utf-8")
+        with self.assertLogs("chatbot.presence", "WARNING"):
+            history = AnimeHistory(self.path)
+        self.assertEqual(list(history.series), ["Frieren"])
+        self.assertEqual(history.seen("Frieren"), 3)
+
+
+if __name__ == "__main__":
+    unittest.main()

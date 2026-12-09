@@ -60,8 +60,15 @@ def is_silence(text: str) -> bool:
 def occasion_note(finished: Status, now: datetime) -> str:
     """Demande à Claude s'il veut parler de ce qu'il vient de finir (now : heure locale)."""
     if finished.kind is Kind.ANIME:
-        episode = f"l'épisode {finished.episode} de " if finished.episode else ""
-        what = f"tu viens de finir de regarder {episode}l'anime « {finished.title} »"
+        # Séries regardées dans l'ordre (voir anime_history.py) : le dernier épisode est la fin de la série.
+        if finished.episode and finished.episode == finished.episodes and finished.airing:
+            what = (f"tu viens de regarder l'épisode {finished.episode} de l'anime « {finished.title} », le dernier "
+                    "sorti : tu es à jour et tu attends la suite")
+        elif finished.episode and finished.episode == finished.episodes:
+            what = f"tu viens de terminer l'anime « {finished.title} » : tu as vu son dernier épisode"
+        else:
+            episode = f"l'épisode {finished.episode} de " if finished.episode else ""
+            what = f"tu viens de finir de regarder {episode}l'anime « {finished.title} »"
     else:
         details = f" (présentation du jeu sur Steam : {finished.details})" if finished.details else ""
         what = f"tu viens d'arrêter de jouer à « {finished.title} » sur Steam{details}"

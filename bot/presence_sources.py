@@ -54,6 +54,7 @@ class Anime:
     episodes: int | None  # épisodes déjà sortis (None : inconnu)
     duration: int         # minutes par épisode
     movie: bool = False   # film ou épisode unique : affiché sans numéro d'épisode
+    airing: bool = False  # en cours de diffusion : d'autres épisodes sortiront (voir anime_history)
 
 
 @dataclass(frozen=True)
@@ -165,7 +166,8 @@ class PresenceSources:
                 # Film, ou épisode spécial unique déjà terminé : affiché sans numéro d'épisode.
                 # Une série qui n'a encore qu'un épisode sorti garde le sien.
                 movie = m.get("format") == "MOVIE" or (status == "FINISHED" and episodes == 1)
-                anime[title] = Anime(title, episodes, m.get("duration") or DEFAULT_EPISODE_DURATION, movie)
+                anime[title] = Anime(title, episodes, m.get("duration") or DEFAULT_EPISODE_DURATION, movie,
+                                     airing=status in ("RELEASING", "HIATUS"))
         return list(anime.values())
 
     async def fetch_music(self, session: aiohttp.ClientSession) -> list[Track]:

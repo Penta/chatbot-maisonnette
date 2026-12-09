@@ -9,6 +9,7 @@ from types import SimpleNamespace
 from unittest import mock
 from zoneinfo import ZoneInfo
 
+from bot.anime_history import AnimeHistory
 from bot.presence import Kind, PresenceManager, Status, format_duration
 from bot.presence_sources import DEEZER_TRACKS_URL, Anime, PresenceSources, SourceError, Track
 
@@ -139,6 +140,8 @@ class StatusDictTest(unittest.TestCase):
 
     def test_anime_episode(self):
         self.assert_round_trip(Status(Kind.ANIME, title="Frieren", episode=7))
+        self.assert_round_trip(Status(Kind.ANIME, title="Frieren", episode=7, episodes=28))
+        self.assert_round_trip(Status(Kind.ANIME, title="Saison en cours", episode=6, episodes=6, airing=True))
 
     def test_music_track(self):
         self.assert_round_trip(Status(Kind.MUSIC, track=Track("Clair de lune", "Debussy", 300)))
@@ -148,6 +151,37 @@ class StatusDictTest(unittest.TestCase):
 
     def test_empty_fields_left_out(self):
         self.assertEqual(Status(Kind.ONLINE).to_dict(), {"kind": "en_ligne"})
+
+
+class DescribeAnimeTest(unittest.TestCase):
+    """Rika sait où elle en est de la série : elle la regarde dans l'ordre depuis le premier épisode."""
+
+    def describe(self, episode: int | None, episodes: int | None = 28, airing: bool = False) -> str:
+        return Status(Kind.ANIME, title="Frieren", episode=episode, episodes=episodes, airing=airing).describe()
+
+    def test_previous_episodes_seen(self):
+        self.assertEqual(self.describe(8), "tu regardes l'épisode 8 sur 28 de l'anime « Frieren » "
+                                           "(tu as déjà vu les 7 précédents)")
+        self.assertIn("(tu commences la série)", self.describe(1))
+        self.assertIn("(tu as déjà vu le premier)", self.describe(2))
+        self.assertIn("tu regardes l'épisode 5 de l'anime", self.describe(5, episodes=None))  # total inconnu
+
+    def test_last_episode(self):
+        self.assertIn("(tu as déjà vu les 27 précédents, et c'est le dernier)", self.describe(28))
+        self.assertIn("et c'est le dernier sorti pour l'instant", self.describe(6, episodes=6, airing=True))
+
+    def test_movie(self):
+        self.assertEqual(Status(Kind.ANIME, title="Kimi no Na wa.").describe(), "tu regardes l'anime « Kimi no Na wa. »")
+
+    def test_last_of_the_series_said_once(self):
+        with tempfile.TemporaryDirectory() as folder:
+            manager = make_manager(Path(folder))
+        manager.status_end = T0 + timedelta(minutes=24)
+        with frozen_at(T0):
+            manager.status = Status(Kind.ANIME, title="Frieren", episode=28, episodes=28)
+            self.assertNotIn("que tu comptes regarder", manager.prompt_note())
+            manager.status = Status(Kind.ANIME, title="Frieren", episode=12, episodes=28)
+            self.assertIn("(le dernier épisode que tu comptes regarder)", manager.prompt_note())
 
 
 class GameDetailsTest(unittest.IsolatedAsyncioTestCase):
@@ -189,6 +223,12 @@ class FetchAnimeTest(unittest.IsolatedAsyncioTestCase):
     async def test_finished_anime_keeps_all_its_episodes(self):
         anime = await self.fetch(status="FINISHED", episodes=28)
         self.assertEqual([a.episodes for a in anime], [28])
+
+    async def test_airing_anime_marked_as_such(self):
+        # Son dernier épisode sorti n'est pas la fin : Rika attend la suite.
+        self.assertEqual([a.airing for a in await self.fetch(status="FINISHED", episodes=28)], [False])
+        anime = await self.fetch(status="RELEASING", episodes=12, nextAiringEpisode={"episode": 7})
+        self.assertEqual([a.airing for a in anime], [True])
 
     async def test_airing_anime_counts_aired_episodes_even_with_known_total(self):
         anime = await self.fetch(status="RELEASING", episodes=12, nextAiringEpisode={"episode": 7})
@@ -243,8 +283,8 @@ class DrawAnimeTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(program, [(Status(Kind.ANIME, title="Byousoku 5 Centimeter"), 3 * 21 * 60)])
 
     async def test_series_with_one_aired_episode_keeps_its_number(self):
-        self.assertEqual(await self.draw(Anime("Nouvelle saison", 1, 24)),
-                         [Status(Kind.ANIME, title="Nouvelle saison", episode=1)])
+        self.assertEqual(await self.draw(Anime("Nouvelle saison", 1, 24, airing=True)),
+                         [Status(Kind.ANIME, title="Nouvelle saison", episode=1, episodes=1, airing=True)])
 
 
 class SourcesCacheTest(unittest.TestCase):
@@ -424,6 +464,14 @@ class RestoreTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(manager.step_end, T0 + timedelta(minutes=58))
         self.assertEqual(manager.status_end, T0 + timedelta(minutes=82))
 
+    def test_episodes_finished_during_the_restart_count_as_seen(self):
+        history = AnimeHistory(self.folder / "anime_history.json")
+        history.start(Anime("Frieren", 28, 24))
+        history.watched("Frieren", 2)
+        self.save(self.episodes(3)[0][0], 10, self.episodes(4, 5, 6))
+        self.restore(T0 + timedelta(minutes=40))  # épisodes 3 et 4 finis pendant l'arrêt, 5 en cours
+        self.assertEqual(AnimeHistory(self.folder / "anime_history.json").seen("Frieren"), 4)
+
     def test_short_restart_keeps_the_current_step(self):
         self.save(self.episodes(3)[0][0], 10, self.episodes(4, 5))
         manager = self.restore(T0 + timedelta(minutes=5))
@@ -552,6 +600,22 @@ class RestoreTest(unittest.IsolatedAsyncioTestCase):
         draw, set_status = await self.step(manager, T0 + timedelta(minutes=35))
         draw.assert_not_called()
         set_status.assert_awaited_once_with(Status(Kind.ANIME, title="Frieren", episode=5), False)
+
+    async def test_episode_seen_only_when_it_ends(self):
+        # Compté à la fin de l'épisode, pas avant ; abandonné avec /skip, il sera repris.
+        AnimeHistory(self.folder / "anime_history.json").start(Anime("Frieren", 28, 24))
+        self.save(self.episodes(3)[0][0], 10, self.episodes(4, 5))
+        manager = self.restore(T0 + timedelta(minutes=5))
+        await self.step(manager, T0 + timedelta(minutes=5))
+        self.assertEqual(manager.anime_history.seen("Frieren"), 0)
+        await self.step(manager, T0 + timedelta(minutes=11))
+        self.assertEqual(manager.anime_history.seen("Frieren"), 3)
+        manager.bot = mock.Mock()
+        draw = mock.AsyncMock(return_value=[(Status(Kind.ONLINE), 600)])
+        with mock.patch.object(manager, "draw", draw), mock.patch.object(manager, "apply", mock.AsyncMock()), \
+                mock.patch.object(manager, "save"), frozen_at(T0 + timedelta(minutes=20)):
+            await manager.skip()  # pendant l'épisode 4
+        self.assertEqual(manager.anime_history.seen("Frieren"), 3)
 
     async def test_loop_draws_after_a_finished_status(self):
         self.save(self.episodes(3)[0][0], 10)

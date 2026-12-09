@@ -121,6 +121,23 @@ class SpontaneousLogTest(unittest.TestCase):
         self.assertTrue(log.allowed(NOW, None))
 
 
+class OccasionNoteTest(unittest.TestCase):
+    """Séries regardées dans l'ordre : le dernier épisode est la fin de la série, un vrai sujet à raconter."""
+
+    def note(self, episode: int, episodes: int, airing: bool = False) -> str:
+        status = Status(Kind.ANIME, title="Frieren", episode=episode, episodes=episodes, airing=airing)
+        return occasion_note(status, datetime(2026, 12, 9, 21, 0))
+
+    def test_series_finished(self):
+        self.assertIn("tu viens de terminer l'anime « Frieren » : tu as vu son dernier épisode", self.note(28, 28))
+
+    def test_caught_up_with_an_airing_series(self):
+        self.assertIn("le dernier sorti : tu es à jour et tu attends la suite", self.note(6, 6, airing=True))
+
+    def test_series_goes_on(self):
+        self.assertIn("tu viens de finir de regarder l'épisode 4 de l'anime « Frieren »", self.note(4, 28))
+
+
 @mock.patch("bot.discord_bot.emoji_names", lambda guild: [])
 @mock.patch("bot.discord_bot.discord.utils.utcnow", lambda: NOW)
 @mock.patch("bot.discord_bot.random.random", lambda: 0.0)
