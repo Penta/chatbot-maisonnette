@@ -29,6 +29,7 @@ DEFAULT_EPISODES = 12  # épisodes disponibles quand AniList ne le précise pas
 CONTINUE_CHANCE = 2 / 3  # chances de continuer une série en cours plutôt que d'en commencer une
 MAX_IN_PROGRESS = 3  # séries en cours au plus : au-delà, il en finit une avant d'en commencer une autre
 LONG_SERIES = 60  # épisodes au-delà desquels une série est longue : une seule en cours à la fois
+HISTORY_SINCE = "décembre 2026"  # arrivée de cet historique : ce qui a été regardé avant n'y est pas
 SHOWN_FINISHED = 10  # séries terminées données par l'outil « mes_animes », les plus récentes
 
 # Outil de Claude : où il en est de ses séries. Consulté seulement quand on lui en parle : dans le prompt, la liste
@@ -134,14 +135,19 @@ class AnimeHistory:
         parts = []
         if ongoing:
             parts.append("Séries en cours :\n" + "\n".join(ongoing))
+        # Une série à jour sortie depuis du top d'AniList garde son « airing » : la liste est coupée comme la suivante.
         if caught_up:
-            parts.append("À jour, en attente de nouveaux épisodes :\n" + "\n".join(caught_up))
+            parts.append(f"À jour, en attente de nouveaux épisodes (les {SHOWN_FINISHED} plus récentes au plus) :\n"
+                         + "\n".join(caught_up[:SHOWN_FINISHED]))
         if finished:
             parts.append(f"Terminés (les {SHOWN_FINISHED} plus récents au plus) :\n"
                          + "\n".join(finished[:SHOWN_FINISHED]))
+        # Sans cette précision, un historique encore vide (juste après sa création) lui faisait dire qu'elle n'avait
+        # jamais rien regardé, alors que la conversation la montre regarder des animes depuis des mois.
+        since = f"Ton historique n'est tenu que depuis {HISTORY_SINCE} : ce que tu as regardé avant n'y figure pas."
         if not parts:
-            return ToolResult("Tu n'as encore regardé aucun anime.")
-        return ToolResult("Tes vrais visionnages :\n\n" + "\n\n".join(parts))
+            return ToolResult(f"Aucun anime noté pour l'instant. {since}")
+        return ToolResult(f"Tes vrais visionnages. {since}\n\n" + "\n\n".join(parts))
 
     def save(self) -> None:
         try:

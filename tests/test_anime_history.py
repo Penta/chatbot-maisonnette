@@ -139,7 +139,10 @@ class SummaryTest(unittest.TestCase):
         self.history.watched(anime.title, last, day)
 
     def test_nothing_watched_yet(self):
-        self.assertEqual(self.history.summary([]).content, "Tu n'as encore regardé aucun anime.")
+        # Juste après le déploiement : elle ne doit pas en conclure qu'elle n'a jamais rien regardé.
+        self.assertEqual(self.history.summary([]).content,
+                         "Aucun anime noté pour l'instant. Ton historique n'est tenu que depuis décembre 2026 : ce "
+                         "que tu as regardé avant n'y figure pas.")
 
     def test_series_by_state_most_recent_first(self):
         self.watch(ONE_PIECE, 142, date(2026, 12, 9))
@@ -151,13 +154,14 @@ class SummaryTest(unittest.TestCase):
         self.history.start(NARUTO)  # commencé, premier épisode coupé
         text = self.history.summary([ONE_PIECE, FRIEREN], watching=("One Piece", 143)).content
         self.assertEqual(text.split("\n\n"), [
-            "Tes vrais visionnages :",
+            "Tes vrais visionnages. Ton historique n'est tenu que depuis décembre 2026 : ce que tu as regardé avant "
+            "n'y figure pas.",
             "Séries en cours :\n"
             "- One Piece : vu jusqu'à l'épisode 142 sur 1100, le 09/12/2026, en cours de diffusion ; "
             "en ce moment, tu regardes l'épisode 143\n"
             "- Frieren : vu jusqu'à l'épisode 7 sur 28, le 01/12/2026\n"
             "- Naruto : commencée (220 épisodes), aucun vu en entier",
-            "À jour, en attente de nouveaux épisodes :\n"
+            "À jour, en attente de nouveaux épisodes (les 10 plus récentes au plus) :\n"
             "- Saison en cours : à jour, épisode 6 vu (le dernier sorti), le 05/12/2026",
             "Terminés (les 10 plus récents au plus) :\n"
             "- Dandadan : terminée, 12 épisodes, le 20/11/2026\n"
@@ -171,6 +175,15 @@ class SummaryTest(unittest.TestCase):
         self.assertIn(f"Série {SHOWN_FINISHED + 2:02d}", text)  # la plus récente
         self.assertNotIn("Série 00", text)
         self.assertEqual(text.count(": terminée"), SHOWN_FINISHED)
+
+    def test_only_the_last_caught_up_series(self):
+        # Une série à jour sortie du top d'AniList y reste pour toujours : la liste est coupée elle aussi.
+        for i in range(SHOWN_FINISHED + 3):
+            self.watch(Anime(f"Saison {i:02d}", 1, 24, airing=True), 1, date(2026, 11, 1 + i))
+        text = self.history.summary([]).content
+        self.assertIn(f"Saison {SHOWN_FINISHED + 2:02d}", text)
+        self.assertNotIn("Saison 00", text)
+        self.assertEqual(text.count(": à jour"), SHOWN_FINISHED)
 
 
 if __name__ == "__main__":
