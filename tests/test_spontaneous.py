@@ -131,6 +131,13 @@ class OccasionNoteTest(unittest.TestCase):
     def test_series_finished(self):
         self.assertIn("tu viens de terminer l'anime « Frieren » : tu as vu son dernier épisode", self.note(28, 28))
 
+    def test_season_finished_with_a_sequel(self):
+        # Une saison suivante existe : ce n'est pas la fin de l'histoire.
+        status = Status(Kind.ANIME, title="Shingeki no Kyojin", episode=25, episodes=25, sequel=True)
+        note = occasion_note(status, datetime(2026, 12, 9, 21, 0))
+        self.assertIn("tu viens de finir cette saison de l'anime « Shingeki no Kyojin » : la saison suivante t'attend", note)
+        self.assertNotIn("terminer l'anime", note)
+
     def test_caught_up_with_an_airing_series(self):
         self.assertIn("le dernier sorti : tu es à jour et tu attends la suite", self.note(6, 6, airing=True))
 

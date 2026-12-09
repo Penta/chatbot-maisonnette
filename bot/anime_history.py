@@ -7,6 +7,9 @@ Bleach occuperaient toutes les places pendant des années). Une série finie n'e
 diffusion revient quand de nouveaux épisodes sortent. Un épisode ne compte comme vu que s'il est allé jusqu'au bout
 (voir PresenceManager._step) : après un /skip ou la nuit, il est repris.
 
+Les saisons s'enchaînent (voir next_seasons et link_next_seasons) : une suite n'est jamais commencée seule, et la
+saison suivante d'une saison finie devient une série en cours, à son premier épisode.
+
 Gardé dans anime_history.json, avec de quoi continuer une série sortie depuis du top d'AniList ; une série en
 diffusion sortie du top y est vérifiée chaque jour (voir to_check et PresenceManager.check_anime). Claude le
 consulte avec l'outil « mes_animes » (voir summary) quand on lui demande où il en est.
@@ -75,14 +78,15 @@ class AnimeHistory:
         """Anime à regarder et premier épisode : une série en cours, à l'épisode suivant, ou une nouvelle, depuis le
         début. sources : le top d'AniList."""
         ongoing = self.in_progress(sources)
-        new = [anime for anime in sources if anime.title not in self.series]
+        # Une suite (Season 2…) ne se commence pas seule : elle arrive après la saison d'avant (link_next_seasons).
+        new = [anime for anime in sources if anime.title not in self.series and not anime.follows]
         if any(available(anime) > LONG_SERIES for anime in ongoing):
             new = [anime for anime in new if available(anime) <= LONG_SERIES]
         if ongoing and (len(ongoing) >= MAX_IN_PROGRESS or not new or random.random() < CONTINUE_CHANCE):
             anime = random.choice(ongoing)
             return anime, self.seen(anime.title) + 1
-        if not new:  # tout le top a été vu : il revoit une série depuis le début
-            new = list(sources)
+        if not new:  # tout le top a été vu : il revoit une série depuis le début, une première saison si possible
+            new = [anime for anime in sources if not anime.follows] or list(sources)
         anime = random.choice(new)
         self.series.pop(anime.title, None)
         return anime, 1
@@ -91,8 +95,30 @@ class AnimeHistory:
         """Retient la série tirée, avec ses infos à jour : il pourra la continuer même sortie du top d'AniList."""
         self.series[anime.title] = {"episodes": anime.episodes, "duration": anime.duration, "movie": anime.movie,
                                     "airing": anime.airing, "seen": self.seen(anime.title),
-                                    "last": (self.series.get(anime.title) or {}).get("last"), "id": anime.anilist_id}
+                                    "last": (self.series.get(anime.title) or {}).get("last"), "id": anime.anilist_id,
+                                    "follows": anime.follows, "next": anime.next_season}
         self.save()
+
+    def next_seasons(self, sources: list[Anime]) -> dict[int, str]:
+        """Saisons suivantes à enchaîner : identifiant AniList → titre de la saison finie qui y mène. Les infos du top
+        (sources) priment : une suite annoncée après la fin d'une saison y apparaît."""
+        current = {anime.title: anime for anime in sources}
+        known = {entry["id"] for entry in self.series.values() if entry["id"] is not None}
+        pending = {}
+        for title in self.series:
+            anime = current.get(title) or self._stored(title)
+            if anime.next_season and anime.next_season not in known and self._finished(title, anime):
+                pending[anime.next_season] = title
+        return pending
+
+    def link_next_seasons(self, animes: list[Anime], sources: list[Anime]) -> None:
+        """Ajoute aux séries en cours, à leur premier épisode, les saisons suivantes trouvées dans animes (le top, ou
+        une réponse d'AniList par identifiant)."""
+        pending = self.next_seasons(sources)
+        for anime in animes:
+            if anime.anilist_id in pending and anime.title not in self.series:
+                logger.info("Anime : « %s » enchaîné après « %s ».", anime.title, pending.pop(anime.anilist_id))
+                self.start(anime)
 
     def to_check(self, sources: list[Anime]) -> list[int]:
         """Identifiants AniList des séries en diffusion sorties du top (sources) : le bot n'en a plus de nouvelles,
@@ -111,7 +137,7 @@ class AnimeHistory:
             if anime is None:
                 continue
             fresh = {"episodes": anime.episodes, "duration": anime.duration, "movie": anime.movie,
-                     "airing": anime.airing}
+                     "airing": anime.airing, "follows": anime.follows, "next": anime.next_season}
             if any(entry[key] != value for key, value in fresh.items()):
                 entry.update(fresh)
                 changed = True
@@ -120,6 +146,10 @@ class AnimeHistory:
                             anime.episodes, state)
         if changed:
             self.save()
+
+    def _finished(self, title: str, anime: Anime) -> bool:
+        """Saison vue en entier et terminée (pas seulement à jour d'une diffusion en cours)."""
+        return not anime.airing and self.seen(title) >= available(anime)
 
     def watched(self, title: str, episode: int | None, day: date | None = None) -> None:
         """Épisode vu jusqu'au bout (None : le film entier), ce jour-là (day, heure locale ; aujourd'hui par
@@ -153,8 +183,12 @@ class AnimeHistory:
             elif seen < available(anime):
                 total = f" sur {anime.episodes}" if anime.episodes else ""
                 airing = ", en cours de diffusion" if anime.airing else ""
-                progress = (f"vu jusqu'à l'épisode {seen}{total}{day}" if seen
-                            else f"commencée ({available(anime)} épisodes), aucun vu en entier")
+                if seen:
+                    progress = f"vu jusqu'à l'épisode {seen}{total}{day}"
+                elif anime.follows:
+                    progress = f"saison suivante à commencer ({available(anime)} épisodes)"
+                else:
+                    progress = f"commencée ({available(anime)} épisodes), aucun vu en entier"
                 ongoing.append(f"- {title} : {progress}{airing}{now}")
             elif anime.airing:
                 caught_up.append(f"- {title} : à jour, épisode {seen} vu (le dernier sorti){day}")
@@ -185,7 +219,8 @@ class AnimeHistory:
 
     def _stored(self, title: str) -> Anime:
         entry = self.series[title]
-        return Anime(title, entry["episodes"], entry["duration"], entry["movie"], entry["airing"], entry["id"])
+        return Anime(title, entry["episodes"], entry["duration"], entry["movie"], entry["airing"], entry["id"],
+                     entry["follows"], entry["next"])
 
     def _load(self) -> dict[str, dict]:
         """Historique enregistré ; une entrée abîmée (fichier modifié à la main) est ignorée, avec un avertissement."""
@@ -202,11 +237,14 @@ class AnimeHistory:
         for title, entry in data.items():
             try:
                 episodes, last, anilist_id = entry.get("episodes"), entry.get("last"), entry.get("id")
+                after = entry.get("next")
                 series[title] = {"episodes": int(episodes) if episodes is not None else None,
                                  "duration": int(entry["duration"]), "movie": bool(entry.get("movie", False)),
                                  "airing": bool(entry.get("airing", False)), "seen": int(entry["seen"]),
                                  "last": date.fromisoformat(last).isoformat() if last is not None else None,
-                                 "id": int(anilist_id) if anilist_id is not None else None}
+                                 "id": int(anilist_id) if anilist_id is not None else None,
+                                 "follows": bool(entry.get("follows", False)),
+                                 "next": int(after) if after is not None else None}
             except (AttributeError, KeyError, TypeError, ValueError) as exc:
                 logger.warning("%s : entrée « %s » illisible, ignorée (%s)", self.path, title, exc)
         return series

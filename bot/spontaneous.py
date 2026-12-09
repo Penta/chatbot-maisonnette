@@ -64,6 +64,9 @@ def occasion_note(finished: Status, now: datetime) -> str:
         if finished.episode and finished.episode == finished.episodes and finished.airing:
             what = (f"tu viens de regarder l'épisode {finished.episode} de l'anime « {finished.title} », le dernier "
                     "sorti : tu es à jour et tu attends la suite")
+        elif finished.episode and finished.episode == finished.episodes and finished.sequel:
+            what = (f"tu viens de finir cette saison de l'anime « {finished.title} » : la saison suivante t'attend, "
+                    "tu la commenceras bientôt")
         elif finished.episode and finished.episode == finished.episodes:
             what = f"tu viens de terminer l'anime « {finished.title} » : tu as vu son dernier épisode"
         else:

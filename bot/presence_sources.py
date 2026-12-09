@@ -15,7 +15,11 @@ import aiohttp
 logger = logging.getLogger("chatbot.presence")
 
 ANILIST_URL = "https://graphql.anilist.co"
-ANILIST_FIELDS = "id title { romaji } format status episodes duration nextAiringEpisode { episode }"
+ANILIST_FIELDS = ("id title { romaji } format status episodes duration nextAiringEpisode { episode } "
+                  "relations { edges { relationType node { id format } } }")
+# Formats d'une saison de série : les saisons s'enchaînent entre eux (voir season_links). AniList range aussi parmi
+# les « précédents » des films et des OVA (celui de Jujutsu Kaisen est le film Jujutsu Kaisen 0) : ils ne comptent pas.
+SERIES_FORMATS = ("TV", "TV_SHORT")
 ANILIST_QUERY = """
 query ($page: Int) {
   Page(page: $page, perPage: 50) {
@@ -63,6 +67,8 @@ class Anime:
     movie: bool = False   # film ou épisode unique : affiché sans numéro d'épisode
     airing: bool = False  # en cours de diffusion : d'autres épisodes sortiront (voir anime_history)
     anilist_id: int | None = None  # pour retrouver la série sur AniList une fois sortie du top
+    follows: bool = False  # suite d'une saison précédente : jamais commencée seule (voir anime_history)
+    next_season: int | None = None  # identifiant AniList de la saison suivante, enchaînée une fois celle-ci finie
 
 
 @dataclass(frozen=True)
@@ -90,6 +96,21 @@ async def get_json(session: aiohttp.ClientSession, method: str, url: str, **kwar
         raise SourceError(type(exc).__name__) from None
 
 
+def season_links(m: dict) -> tuple[bool, int | None]:
+    """(suite d'une saison précédente, identifiant de la saison suivante) d'une réponse d'AniList. Seules les saisons
+    d'une série comptent : TV entre elles, ou ONA entre ONA. One Piece (TV) a pour « précédent » un court spin-off
+    en ONA, Jujutsu Kaisen le film Jujutsu Kaisen 0 : ce ne sont pas des saisons d'avant."""
+    current = m.get("format")
+
+    def season(node: dict) -> bool:
+        return node.get("format") in SERIES_FORMATS or (node.get("format") == "ONA" and current == "ONA")
+    edges = [edge for edge in ((m.get("relations") or {}).get("edges") or []) if isinstance(edge, dict)]
+    follows = any(edge.get("relationType") == "PREQUEL" and season(edge.get("node") or {}) for edge in edges)
+    following = [(edge.get("node") or {}).get("id") for edge in edges
+                 if edge.get("relationType") == "SEQUEL" and season(edge.get("node") or {})]
+    return follows, next((i for i in following if isinstance(i, int)), None)
+
+
 def parse_anime(m: dict) -> Anime | None:
     """Anime d'une réponse d'AniList, ou None s'il n'est pas regardable (pas encore sorti, sans titre, ou en
     diffusion sans date du prochain épisode)."""
@@ -111,8 +132,10 @@ def parse_anime(m: dict) -> Anime | None:
     # Une série qui n'a encore qu'un épisode sorti garde le sien.
     movie = m.get("format") == "MOVIE" or (status == "FINISHED" and episodes == 1)
     anilist_id = m.get("id") if isinstance(m.get("id"), int) else None
+    follows, next_season = season_links(m)
     return Anime(title, episodes, m.get("duration") or DEFAULT_EPISODE_DURATION, movie,
-                 airing=status in ("RELEASING", "HIATUS"), anilist_id=anilist_id)
+                 airing=status in ("RELEASING", "HIATUS"), anilist_id=anilist_id, follows=follows,
+                 next_season=next_season)
 
 
 class PresenceSources:

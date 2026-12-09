@@ -94,6 +94,14 @@ class AnimeHistoryTest(unittest.TestCase):
         self.assertEqual(self.choose([DANDADAN]), (DANDADAN, 1))
         self.assertEqual(self.history.seen(DANDADAN.title), 0)
 
+    def test_everything_seen_restarts_a_first_season(self):
+        # Même quand il revoit tout, une suite ne se commence pas seule.
+        sequel = Anime("Dandadan Season 2", 12, 24, anilist_id=2, follows=True)
+        self.watch(DANDADAN, *range(1, 13))
+        self.watch(sequel, *range(1, 13))
+        for _ in range(10):
+            self.assertEqual(self.history.choose([DANDADAN, sequel])[0], DANDADAN)
+
     def test_status_drawn_before_the_history_ignored(self):
         # Épisode 7 tiré au hasard par l'ancienne version : rien ne dit que les 6 premiers ont été vus.
         self.history.watched("Frieren", 7)
@@ -131,6 +139,36 @@ class AnimeHistoryTest(unittest.TestCase):
         with mock.patch.object(self.history, "save") as save:
             self.history.update([aired, Anime("Inconnue", 3, 24, anilist_id=999)])
         save.assert_not_called()
+
+    def test_sequel_never_started_alone(self):
+        season_3 = Anime("Shingeki no Kyojin Season 3", 22, 24, anilist_id=3, follows=True)
+        self.assertEqual(self.choose([season_3, FRIEREN], continue_roll=0.99), (FRIEREN, 1))
+
+    def test_next_season_chained_once_finished(self):
+        first = Anime("Saison 1", 12, 24, anilist_id=1, next_season=2)
+        second = Anime("Saison 2", 13, 24, anilist_id=2, follows=True, next_season=3)
+        self.watch(first, *range(1, 12))
+        self.assertEqual(self.history.next_seasons([]), {})  # pas finie : rien à enchaîner
+        self.history.watched(first.title, 12)
+        self.assertEqual(self.history.next_seasons([]), {2: "Saison 1"})
+        with self.assertLogs("chatbot.presence", "INFO"):
+            self.history.link_next_seasons([second, FRIEREN], [])
+        self.assertEqual(self.history.in_progress([]), [second])
+        self.assertEqual(self.history.next_seasons([]), {})  # déjà enchaînée
+        self.assertIn("Saison 2 : saison suivante à commencer (13 épisodes)", self.history.summary([]).content)
+        self.assertEqual(AnimeHistory(self.path).series["Saison 2"]["next"], 3)  # enregistré
+
+    def test_sequel_announced_later_seen_in_the_top(self):
+        # Saison finie sans suite connue ; la suite annoncée depuis apparaît dans les infos du top.
+        self.watch(Anime("Saison 1", 12, 24, anilist_id=1), *range(1, 13))
+        self.assertEqual(self.history.next_seasons([]), {})
+        self.assertEqual(self.history.next_seasons([Anime("Saison 1", 12, 24, anilist_id=1, next_season=2)]),
+                         {2: "Saison 1"})
+
+    def test_caught_up_airing_season_does_not_chain(self):
+        # À jour d'une diffusion en cours : la saison n'est pas finie, sa suite attendra.
+        self.watch(Anime("Saison en cours", 6, 24, airing=True, anilist_id=1, next_season=2), *range(1, 7))
+        self.assertEqual(self.history.next_seasons([]), {})
 
     def test_day_of_the_last_episode_kept(self):
         self.watch(FRIEREN)

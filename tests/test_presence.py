@@ -142,6 +142,7 @@ class StatusDictTest(unittest.TestCase):
         self.assert_round_trip(Status(Kind.ANIME, title="Frieren", episode=7))
         self.assert_round_trip(Status(Kind.ANIME, title="Frieren", episode=7, episodes=28))
         self.assert_round_trip(Status(Kind.ANIME, title="Saison en cours", episode=6, episodes=6, airing=True))
+        self.assert_round_trip(Status(Kind.ANIME, title="Saison 2", episode=1, episodes=12, follows=True, sequel=True))
 
     def test_music_track(self):
         self.assert_round_trip(Status(Kind.MUSIC, track=Track("Clair de lune", "Debussy", 300)))
@@ -165,6 +166,12 @@ class DescribeAnimeTest(unittest.TestCase):
         self.assertIn("(tu commences la série)", self.describe(1))
         self.assertIn("(tu as déjà vu le premier)", self.describe(2))
         self.assertIn("tu regardes l'épisode 5 de l'anime", self.describe(5, episodes=None))  # total inconnu
+
+    def test_next_season(self):
+        status = Status(Kind.ANIME, title="Shingeki no Kyojin Season 2", episode=1, episodes=12, follows=True)
+        self.assertIn("(tu commences cette saison, après avoir vu la précédente)", status.describe())
+        status = Status(Kind.ANIME, title="Shingeki no Kyojin Season 2", episode=5, episodes=12, follows=True)
+        self.assertIn("(tu as déjà vu les 4 précédents de cette saison)", status.describe())
 
     def test_last_episode(self):
         self.assertIn("(tu as déjà vu les 27 précédents, et c'est le dernier)", self.describe(28))
@@ -233,6 +240,28 @@ class FetchAnimeTest(unittest.IsolatedAsyncioTestCase):
     async def test_anilist_id_kept(self):
         # Pour retrouver la série sur AniList une fois sortie du top.
         self.assertEqual([a.anilist_id for a in await self.fetch(id=154587, status="FINISHED", episodes=28)], [154587])
+
+    async def test_seasons_linked(self):
+        # Shingeki no Kyojin Season 2 : suite d'une série TV, suivie de la Season 3.
+        relations = {"edges": [{"relationType": "PREQUEL", "node": {"id": 1, "format": "TV"}},
+                               {"relationType": "SEQUEL", "node": {"id": 3, "format": "TV"}},
+                               {"relationType": "SEQUEL", "node": {"id": 9, "format": "MOVIE"}}]}
+        [season] = await self.fetch(id=2, format="TV", status="FINISHED", episodes=12, relations=relations)
+        self.assertEqual((season.follows, season.next_season), (True, 3))
+
+    async def test_movies_ovas_and_spin_offs_are_not_seasons(self):
+        # Jujutsu Kaisen a pour « précédent » le film Jujutsu Kaisen 0, One Piece un spin-off en ONA,
+        # Shingeki no Kyojin une OVA : ce sont des premières saisons, qu'on peut commencer.
+        for prequel in ("MOVIE", "ONA", "OVA", "SPECIAL"):
+            with self.subTest(prequel=prequel):
+                relations = {"edges": [{"relationType": "PREQUEL", "node": {"id": 1, "format": prequel}}]}
+                [anime] = await self.fetch(format="TV", status="FINISHED", episodes=24, relations=relations)
+                self.assertFalse(anime.follows)
+
+    async def test_ona_seasons_linked_together(self):
+        relations = {"edges": [{"relationType": "PREQUEL", "node": {"id": 1, "format": "ONA"}}]}
+        [anime] = await self.fetch(format="ONA", status="FINISHED", episodes=12, relations=relations)
+        self.assertTrue(anime.follows)
 
     async def test_series_checked_by_id(self):
         # Une requête par lot de 50 ; une série en pause sans date du prochain épisode n'est pas renvoyée.
@@ -454,6 +483,30 @@ class CheckAnimeTest(unittest.IsolatedAsyncioTestCase):
         with mock.patch.object(PresenceSources, "fetch_anime_by_ids", fetch), \
                 self.assertLogs("chatbot.presence", "ERROR"):
             await self.manager.check_anime()  # ne lève rien : au démarrage, le statut doit continuer
+
+    async def test_next_season_out_of_the_top_fetched(self):
+        # Saison 1 finie, saison 2 hors du top : récupérée lors de la vérification quotidienne, puis en cours.
+        first = Anime("Saison 1", 12, 24, anilist_id=201, next_season=202)
+        self.manager.anime_history.start(first)
+        self.manager.anime_history.watched(first.title, 12)
+        second = Anime("Saison 2", 12, 24, anilist_id=202, follows=True)
+        fetch = mock.AsyncMock(return_value=[Anime("Saison en cours", 6, 24, airing=True, anilist_id=101), second])
+        with mock.patch.object(PresenceSources, "fetch_anime_by_ids", fetch), self.assertLogs("chatbot.presence", "INFO"):
+            await self.manager.check_anime()
+        fetch.assert_awaited_once_with([101, 202])
+        self.assertIn(second, self.manager.anime_history.in_progress([]))
+
+    async def test_next_season_in_the_top_linked_at_draw(self):
+        first = Anime("Saison 1", 1, 24, anilist_id=201, next_season=202)
+        self.manager.anime_history.start(first)
+        self.manager.anime_history.watched(first.title, 1)
+        second = Anime("Saison 2", 12, 24, anilist_id=202, follows=True)
+        self.manager.sources.anime = [first, second]
+        self.manager.weights = {Kind.ANIME: 1}
+        with mock.patch("bot.anime_history.random.random", return_value=0.0), \
+                mock.patch("bot.anime_history.random.choice", side_effect=lambda items: items[-1]):
+            program = await self.manager.draw()
+        self.assertEqual(program[0][0], Status(Kind.ANIME, title="Saison 2", episode=1, episodes=12, follows=True))
 
     async def test_nothing_to_check_no_request(self):
         self.manager.sources.anime = [self.aired]  # encore dans le top : ses infos y sont à jour

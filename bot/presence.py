@@ -86,6 +86,8 @@ class Status:
     details: str | None = None  # présentation du jeu, pour Claude uniquement
     episodes: int | None = None  # épisodes de l'anime sortis jusqu'ici (None : inconnu)
     airing: bool = False  # anime en cours de diffusion : son dernier épisode sorti n'est pas la fin
+    follows: bool = False  # saison qui suit une saison précédente, déjà vue (voir anime_history.py)
+    sequel: bool = False  # une saison suivante existe : le dernier épisode n'est pas la fin de l'histoire
 
     def activity(self) -> discord.BaseActivity | None:
         if self.kind is Kind.ANIME:
@@ -128,12 +130,15 @@ class Status:
                 return f"tu regardes l'anime « {self.title} »"
             # Les séries se regardent dans l'ordre depuis l'épisode 1 (voir anime_history.py).
             total = f" sur {self.episodes}" if self.episodes else ""
-            if self.episode == 1:
+            season = " de cette saison" if self.follows else ""
+            if self.episode == 1 and self.follows:
+                seen = "tu commences cette saison, après avoir vu la précédente"
+            elif self.episode == 1:
                 seen = "tu commences la série"
             elif self.episode == 2:
-                seen = "tu as déjà vu le premier"
+                seen = f"tu as déjà vu le premier{season}"
             else:
-                seen = f"tu as déjà vu les {self.episode - 1} précédents"
+                seen = f"tu as déjà vu les {self.episode - 1} précédents{season}"
             if self.episode == self.episodes:
                 seen += ", et c'est le dernier sorti pour l'instant" if self.airing else ", et c'est le dernier"
             return f"tu regardes l'épisode {self.episode}{total} de l'anime « {self.title} » ({seen})"
@@ -173,7 +178,8 @@ class Status:
     def to_dict(self) -> dict:
         data = {"kind": self.kind.value, "title": self.title, "episode": self.episode, "details": self.details,
                 "track": asdict(self.track) if self.track else None, "episodes": self.episodes,
-                "airing": self.airing or None}
+                "airing": self.airing or None, "follows": self.follows or None,
+                "sequel": self.sequel or None}
         return {key: value for key, value in data.items() if value is not None}
 
     @classmethod
@@ -181,7 +187,8 @@ class Status:
         track = Track(**data["track"]) if data.get("track") else None
         return cls(Kind(data["kind"]), title=data.get("title"), track=track,
                    episode=data.get("episode"), details=data.get("details"), episodes=data.get("episodes"),
-                   airing=bool(data.get("airing", False)))
+                   airing=bool(data.get("airing", False)), follows=bool(data.get("follows", False)),
+                   sequel=bool(data.get("sequel", False)))
 
 
 # Un statut et sa durée en secondes. Un anime ou une musique en enchaîne plusieurs (un par épisode
@@ -416,7 +423,10 @@ class PresenceManager:
         """Vérifie sur AniList, une fois par jour avec les listes, les séries en diffusion sorties du top 500 : sans
         cela, le bot ne saurait pas qu'elles ont de nouveaux épisodes, ou que leur saison est finie. AniList qui ne
         répond pas : rien ne change, nouvel essai le lendemain."""
-        ids = self.anime_history.to_check(self.sources.anime)
+        # Saisons suivantes à enchaîner absentes du top : récupérées ici (celles du top le sont au tirage, voir draw).
+        top = {anime.anilist_id for anime in self.sources.anime}
+        sequels = [i for i in self.anime_history.next_seasons(self.sources.anime) if i not in top]
+        ids = list(dict.fromkeys(self.anime_history.to_check(self.sources.anime) + sequels))
         if not ids:
             return
         try:
@@ -428,6 +438,7 @@ class PresenceManager:
             logger.exception("Animes en diffusion hors du top : réponse inattendue d'AniList.")
             return
         self.anime_history.update(animes)
+        self.anime_history.link_next_seasons(animes, self.sources.anime)
 
     async def _step(self, skipped: bool = False) -> datetime:
         """Passe à l'étape suivante quand la précédente est finie (ou abandonnée avec /skip : skipped) ; renvoie
@@ -479,12 +490,14 @@ class PresenceManager:
         speed = self.settings.presence_speed
 
         if kind is Kind.ANIME:
+            self.anime_history.link_next_seasons(self.sources.anime, self.sources.anime)  # saisons suivantes du top
             anime, first = self.anime_history.choose(self.sources.anime)
             self.anime_history.start(anime)
             if anime.movie:  # un film en plusieurs parties dure le temps de toutes ses parties
                 return [(Status(kind, title=anime.title), (anime.episodes or 1) * anime.duration * 60 / speed)]
             count = min(random.randint(*ANIME_EPISODES), available_episodes(anime) - first + 1)
-            return [(Status(kind, title=anime.title, episode=n, episodes=anime.episodes, airing=anime.airing),
+            return [(Status(kind, title=anime.title, episode=n, episodes=anime.episodes, airing=anime.airing,
+                            follows=anime.follows, sequel=anime.next_season is not None),
                      anime.duration * 60 / speed) for n in range(first, first + count)]
 
         if kind is Kind.MUSIC:
