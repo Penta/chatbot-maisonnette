@@ -105,6 +105,33 @@ class AnimeHistoryTest(unittest.TestCase):
         self.assertEqual(history.seen("Frieren"), 2)
         self.assertEqual(history.in_progress([]), [FRIEREN])  # infos gardées, même hors du top
 
+    def test_airing_series_out_of_the_top_checked(self):
+        # À jour, sortie du top : seule source de nouvelles, la vérification quotidienne sur AniList.
+        aired = Anime("Saison en cours", 6, 24, airing=True, anilist_id=101)
+        self.watch(aired, *range(1, 7))
+        self.watch(Anime("Autre saison", 12, 24, airing=True, anilist_id=102), 1)  # encore dans le top
+        self.watch(Anime("Finie", 12, 24, anilist_id=103), 1)  # plus rien ne changera
+        self.watch(Anime("Sans identifiant", 12, 24, airing=True), 1)  # tirée avant les identifiants
+        self.assertEqual(self.history.to_check([Anime("Autre saison", 13, 24, airing=True, anilist_id=102)]), [101])
+
+    def test_update_from_anilist(self):
+        # La saison a continué puis s'est finie avec 12 épisodes : la série repasse en cours, sans « en attente ».
+        aired = Anime("Saison en cours", 6, 24, airing=True, anilist_id=101)
+        self.watch(aired, *range(1, 7))
+        with self.assertLogs("chatbot.presence", "INFO"):
+            self.history.update([Anime("Saison en cours", 12, 24, anilist_id=101)])
+        self.assertEqual(self.history.in_progress([]), [Anime("Saison en cours", 12, 24, anilist_id=101)])
+        self.assertEqual(self.history.to_check([]), [])  # diffusion finie : plus besoin de vérifier
+        self.assertEqual(AnimeHistory(self.path).series["Saison en cours"]["episodes"], 12)  # enregistré
+        self.assertEqual(self.choose([], continue_roll=0.0), (Anime("Saison en cours", 12, 24, anilist_id=101), 7))
+
+    def test_unchanged_series_not_rewritten(self):
+        aired = Anime("Saison en cours", 6, 24, airing=True, anilist_id=101)
+        self.watch(aired, 1)
+        with mock.patch.object(self.history, "save") as save:
+            self.history.update([aired, Anime("Inconnue", 3, 24, anilist_id=999)])
+        save.assert_not_called()
+
     def test_day_of_the_last_episode_kept(self):
         self.watch(FRIEREN)
         self.history.watched("Frieren", 1, date(2026, 12, 9))

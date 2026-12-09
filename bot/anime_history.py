@@ -7,7 +7,8 @@ Bleach occuperaient toutes les places pendant des années). Une série finie n'e
 diffusion revient quand de nouveaux épisodes sortent. Un épisode ne compte comme vu que s'il est allé jusqu'au bout
 (voir PresenceManager._step) : après un /skip ou la nuit, il est repris.
 
-Gardé dans anime_history.json, avec de quoi continuer une série sortie depuis du top d'AniList. Claude le
+Gardé dans anime_history.json, avec de quoi continuer une série sortie depuis du top d'AniList ; une série en
+diffusion sortie du top y est vérifiée chaque jour (voir to_check et PresenceManager.check_anime). Claude le
 consulte avec l'outil « mes_animes » (voir summary) quand on lui demande où il en est.
 """
 
@@ -90,8 +91,35 @@ class AnimeHistory:
         """Retient la série tirée, avec ses infos à jour : il pourra la continuer même sortie du top d'AniList."""
         self.series[anime.title] = {"episodes": anime.episodes, "duration": anime.duration, "movie": anime.movie,
                                     "airing": anime.airing, "seen": self.seen(anime.title),
-                                    "last": (self.series.get(anime.title) or {}).get("last")}
+                                    "last": (self.series.get(anime.title) or {}).get("last"), "id": anime.anilist_id}
         self.save()
+
+    def to_check(self, sources: list[Anime]) -> list[int]:
+        """Identifiants AniList des séries en diffusion sorties du top (sources) : le bot n'en a plus de nouvelles,
+        et sans vérification (voir update) leur nombre d'épisodes resterait figé, même saison finie."""
+        top = {anime.title for anime in sources}
+        return [entry["id"] for title, entry in self.series.items()
+                if entry["airing"] and entry["id"] is not None and title not in top]
+
+    def update(self, animes: list[Anime]) -> None:
+        """Met à jour les séries vérifiées sur AniList (voir to_check) : épisodes sortis, diffusion finie ou non. Une
+        série à jour qui a de nouveaux épisodes redevient en cours ; une saison finie n'est plus « en attente »."""
+        by_id = {anime.anilist_id: anime for anime in animes if anime.anilist_id is not None}
+        changed = False
+        for title, entry in self.series.items():
+            anime = by_id.get(entry["id"])
+            if anime is None:
+                continue
+            fresh = {"episodes": anime.episodes, "duration": anime.duration, "movie": anime.movie,
+                     "airing": anime.airing}
+            if any(entry[key] != value for key, value in fresh.items()):
+                entry.update(fresh)
+                changed = True
+                state = "toujours en diffusion" if anime.airing else "diffusion terminée"
+                logger.info("Anime : « %s » vérifié sur AniList, %s épisode(s) sorti(s), %s.", title,
+                            anime.episodes, state)
+        if changed:
+            self.save()
 
     def watched(self, title: str, episode: int | None, day: date | None = None) -> None:
         """Épisode vu jusqu'au bout (None : le film entier), ce jour-là (day, heure locale ; aujourd'hui par
@@ -157,7 +185,7 @@ class AnimeHistory:
 
     def _stored(self, title: str) -> Anime:
         entry = self.series[title]
-        return Anime(title, entry["episodes"], entry["duration"], entry["movie"], entry["airing"])
+        return Anime(title, entry["episodes"], entry["duration"], entry["movie"], entry["airing"], entry["id"])
 
     def _load(self) -> dict[str, dict]:
         """Historique enregistré ; une entrée abîmée (fichier modifié à la main) est ignorée, avec un avertissement."""
@@ -173,12 +201,12 @@ class AnimeHistory:
         series = {}
         for title, entry in data.items():
             try:
-                episodes = entry.get("episodes")
-                last = entry.get("last")
+                episodes, last, anilist_id = entry.get("episodes"), entry.get("last"), entry.get("id")
                 series[title] = {"episodes": int(episodes) if episodes is not None else None,
                                  "duration": int(entry["duration"]), "movie": bool(entry.get("movie", False)),
                                  "airing": bool(entry.get("airing", False)), "seen": int(entry["seen"]),
-                                 "last": date.fromisoformat(last).isoformat() if last is not None else None}
+                                 "last": date.fromisoformat(last).isoformat() if last is not None else None,
+                                 "id": int(anilist_id) if anilist_id is not None else None}
             except (AttributeError, KeyError, TypeError, ValueError) as exc:
                 logger.warning("%s : entrée « %s » illisible, ignorée (%s)", self.path, title, exc)
         return series

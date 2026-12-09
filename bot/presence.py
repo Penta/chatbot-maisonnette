@@ -366,6 +366,7 @@ class PresenceManager:
     async def _run(self) -> None:
         self.sources.load_cache()
         await self.sources.refresh()
+        await self.check_anime()
         self._tasks.append(asyncio.create_task(self._refresh_loop()))
         await self.bot.wait_until_ready()
         while True:
@@ -409,6 +410,24 @@ class PresenceManager:
                 await self.sources.refresh()
             except Exception:
                 logger.exception("Erreur inattendue pendant la mise à jour des listes de statuts")
+            await self.check_anime()
+
+    async def check_anime(self) -> None:
+        """Vérifie sur AniList, une fois par jour avec les listes, les séries en diffusion sorties du top 500 : sans
+        cela, le bot ne saurait pas qu'elles ont de nouveaux épisodes, ou que leur saison est finie. AniList qui ne
+        répond pas : rien ne change, nouvel essai le lendemain."""
+        ids = self.anime_history.to_check(self.sources.anime)
+        if not ids:
+            return
+        try:
+            animes = await self.sources.fetch_anime_by_ids(ids)
+        except SourceError as exc:
+            logger.warning("Animes en diffusion hors du top : vérification impossible sur AniList (%s).", exc)
+            return
+        except Exception:  # réponse d'une forme inattendue : au démarrage, ne pas arrêter la gestion du statut
+            logger.exception("Animes en diffusion hors du top : réponse inattendue d'AniList.")
+            return
+        self.anime_history.update(animes)
 
     async def _step(self, skipped: bool = False) -> datetime:
         """Passe à l'étape suivante quand la précédente est finie (ou abandonnée avec /skip : skipped) ; renvoie

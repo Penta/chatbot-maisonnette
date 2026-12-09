@@ -230,6 +230,24 @@ class FetchAnimeTest(unittest.IsolatedAsyncioTestCase):
         anime = await self.fetch(status="RELEASING", episodes=12, nextAiringEpisode={"episode": 7})
         self.assertEqual([a.airing for a in anime], [True])
 
+    async def test_anilist_id_kept(self):
+        # Pour retrouver la série sur AniList une fois sortie du top.
+        self.assertEqual([a.anilist_id for a in await self.fetch(id=154587, status="FINISHED", episodes=28)], [154587])
+
+    async def test_series_checked_by_id(self):
+        # Une requête par lot de 50 ; une série en pause sans date du prochain épisode n'est pas renvoyée.
+        pages = [{"data": {"Page": {"media": [
+                     {"id": 1, "title": {"romaji": "Finie"}, "status": "FINISHED", "episodes": 12, "duration": 24},
+                     {"id": 2, "title": {"romaji": "En pause"}, "status": "HIATUS", "episodes": 24, "duration": 24}]}}},
+                 {"data": {"Page": {"media": []}}}]
+        get_json = mock.AsyncMock(side_effect=pages)
+        with mock.patch("bot.presence_sources.get_json", get_json):
+            anime = await PresenceSources.fetch_anime_by_ids(list(range(1, 61)))
+        self.assertEqual(anime, [Anime("Finie", 12, 24, anilist_id=1)])
+        batches = [call.kwargs["json"]["variables"]["ids"] for call in get_json.await_args_list]
+        self.assertEqual(batches, [list(range(1, 51)), list(range(51, 61))])
+        self.assertIn("id_in: $ids", get_json.await_args.kwargs["json"]["query"])
+
     async def test_airing_anime_counts_aired_episodes_even_with_known_total(self):
         anime = await self.fetch(status="RELEASING", episodes=12, nextAiringEpisode={"episode": 7})
         self.assertEqual([a.episodes for a in anime], [6])
@@ -402,6 +420,47 @@ class MusicTest(unittest.IsolatedAsyncioTestCase):
         # Pas de « Vérifier DEEZER_PLAYLISTS » : c'est Deezer qui est en panne, pas les numéros.
         with self.assertNoLogs("chatbot.presence", "WARNING"), self.assertRaises(SourceError):
             await self.run_fetch({1: {"error": {"message": "no data"}}, 2: SourceError("TimeoutError")})
+
+
+class CheckAnimeTest(unittest.IsolatedAsyncioTestCase):
+    """Chaque jour, les séries en diffusion sorties du top 500 sont vérifiées sur AniList."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.manager = make_manager(Path(self._tmp.name))
+        self.aired = Anime("Saison en cours", 6, 24, airing=True, anilist_id=101)
+        self.manager.anime_history.start(self.aired)
+        self.manager.anime_history.watched(self.aired.title, 6)
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    async def test_new_episodes_found(self):
+        fetch = mock.AsyncMock(return_value=[Anime("Saison en cours", 8, 24, airing=True, anilist_id=101)])
+        with mock.patch.object(PresenceSources, "fetch_anime_by_ids", fetch):
+            await self.manager.check_anime()
+        fetch.assert_awaited_once_with([101])
+        self.assertEqual(self.manager.anime_history.in_progress([])[0].episodes, 8)
+
+    async def test_anilist_down_changes_nothing(self):
+        fetch = mock.AsyncMock(side_effect=SourceError("réponse HTTP 500"))
+        with mock.patch.object(PresenceSources, "fetch_anime_by_ids", fetch), \
+                self.assertLogs("chatbot.presence", "WARNING"):
+            await self.manager.check_anime()
+        self.assertEqual(self.manager.anime_history.series["Saison en cours"]["episodes"], 6)
+
+    async def test_unexpected_answer_does_not_stop_the_status(self):
+        fetch = mock.AsyncMock(side_effect=TypeError)
+        with mock.patch.object(PresenceSources, "fetch_anime_by_ids", fetch), \
+                self.assertLogs("chatbot.presence", "ERROR"):
+            await self.manager.check_anime()  # ne lève rien : au démarrage, le statut doit continuer
+
+    async def test_nothing_to_check_no_request(self):
+        self.manager.sources.anime = [self.aired]  # encore dans le top : ses infos y sont à jour
+        fetch = mock.AsyncMock()
+        with mock.patch.object(PresenceSources, "fetch_anime_by_ids", fetch):
+            await self.manager.check_anime()
+        fetch.assert_not_awaited()
 
 
 class RefreshTest(unittest.IsolatedAsyncioTestCase):

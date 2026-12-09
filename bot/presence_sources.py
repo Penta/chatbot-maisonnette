@@ -15,15 +15,22 @@ import aiohttp
 logger = logging.getLogger("chatbot.presence")
 
 ANILIST_URL = "https://graphql.anilist.co"
+ANILIST_FIELDS = "id title { romaji } format status episodes duration nextAiringEpisode { episode }"
 ANILIST_QUERY = """
 query ($page: Int) {
   Page(page: $page, perPage: 50) {
-    media(type: ANIME, sort: POPULARITY_DESC, isAdult: false) {
-      title { romaji } format status episodes duration nextAiringEpisode { episode }
-    }
+    media(type: ANIME, sort: POPULARITY_DESC, isAdult: false) { %s }
   }
 }
-"""
+""" % ANILIST_FIELDS
+# Séries précises, par identifiant (voir fetch_anime_by_ids), 50 au plus par requête.
+ANILIST_IDS_QUERY = """
+query ($ids: [Int]) {
+  Page(perPage: 50) {
+    media(id_in: $ids, type: ANIME) { %s }
+  }
+}
+""" % ANILIST_FIELDS
 ANIME_PAGES = 10  # 10 pages de 50 : le top 500 des animes les plus populaires
 # Les tops Deezer contiennent 100 titres.
 DEEZER_TRACKS_URL = "https://api.deezer.com/playlist/{}/tracks?limit=100"
@@ -55,6 +62,7 @@ class Anime:
     duration: int         # minutes par épisode
     movie: bool = False   # film ou épisode unique : affiché sans numéro d'épisode
     airing: bool = False  # en cours de diffusion : d'autres épisodes sortiront (voir anime_history)
+    anilist_id: int | None = None  # pour retrouver la série sur AniList une fois sortie du top
 
 
 @dataclass(frozen=True)
@@ -80,6 +88,31 @@ async def get_json(session: aiohttp.ClientSession, method: str, url: str, **kwar
             return await response.json(content_type=None)
     except (aiohttp.ClientError, asyncio.TimeoutError, ValueError) as exc:
         raise SourceError(type(exc).__name__) from None
+
+
+def parse_anime(m: dict) -> Anime | None:
+    """Anime d'une réponse d'AniList, ou None s'il n'est pas regardable (pas encore sorti, sans titre, ou en
+    diffusion sans date du prochain épisode)."""
+    title = (m.get("title") or {}).get("romaji")
+    if not title:
+        return None
+    status = m.get("status")
+    if status == "NOT_YET_RELEASED":
+        return None
+    episodes = m.get("episodes")  # total prévu, pas forcément tous sortis
+    if status in ("RELEASING", "HIATUS"):
+        # En cours de diffusion : seuls les épisodes déjà sortis comptent. Sans date du
+        # prochain épisode (pause), on ne sait pas lesquels sont sortis : anime écarté.
+        next_episode = (m.get("nextAiringEpisode") or {}).get("episode")
+        if not next_episode or next_episode <= 1:
+            return None
+        episodes = next_episode - 1
+    # Film, ou épisode spécial unique déjà terminé : affiché sans numéro d'épisode.
+    # Une série qui n'a encore qu'un épisode sorti garde le sien.
+    movie = m.get("format") == "MOVIE" or (status == "FINISHED" and episodes == 1)
+    anilist_id = m.get("id") if isinstance(m.get("id"), int) else None
+    return Anime(title, episodes, m.get("duration") or DEFAULT_EPISODE_DURATION, movie,
+                 airing=status in ("RELEASING", "HIATUS"), anilist_id=anilist_id)
 
 
 class PresenceSources:
@@ -149,26 +182,25 @@ class PresenceSources:
             except (KeyError, TypeError):
                 raise SourceError("réponse inattendue") from None
             for m in media:
-                title = (m.get("title") or {}).get("romaji")
-                if not title:
-                    continue
-                status = m.get("status")
-                if status == "NOT_YET_RELEASED":
-                    continue
-                episodes = m.get("episodes")  # total prévu, pas forcément tous sortis
-                if status in ("RELEASING", "HIATUS"):
-                    # En cours de diffusion : seuls les épisodes déjà sortis comptent. Sans date du
-                    # prochain épisode (pause), on ne sait pas lesquels sont sortis : anime écarté.
-                    next_episode = (m.get("nextAiringEpisode") or {}).get("episode")
-                    if not next_episode or next_episode <= 1:
-                        continue
-                    episodes = next_episode - 1
-                # Film, ou épisode spécial unique déjà terminé : affiché sans numéro d'épisode.
-                # Une série qui n'a encore qu'un épisode sorti garde le sien.
-                movie = m.get("format") == "MOVIE" or (status == "FINISHED" and episodes == 1)
-                anime[title] = Anime(title, episodes, m.get("duration") or DEFAULT_EPISODE_DURATION, movie,
-                                     airing=status in ("RELEASING", "HIATUS"))
+                if item := parse_anime(m):
+                    anime[item.title] = item
         return list(anime.values())
+
+    @staticmethod
+    async def fetch_anime_by_ids(ids: list[int]) -> list[Anime]:
+        """État actuel de ces séries sur AniList, même sorties du top (voir PresenceManager.check_anime). Une
+        série introuvable, ou en pause sans date du prochain épisode, est absente de la liste. Lève SourceError."""
+        anime = []
+        async with aiohttp.ClientSession(timeout=TIMEOUT) as session:
+            for start in range(0, len(ids), 50):
+                data = await get_json(session, "POST", ANILIST_URL,
+                                      json={"query": ANILIST_IDS_QUERY, "variables": {"ids": ids[start:start + 50]}})
+                try:
+                    media = data["data"]["Page"]["media"]
+                except (KeyError, TypeError):
+                    raise SourceError("réponse inattendue") from None
+                anime += [item for m in media if (item := parse_anime(m))]
+        return anime
 
     async def fetch_music(self, session: aiohttp.ClientSession) -> list[Track]:
         """Titres de toutes les playlists lisibles. Une playlist illisible (supprimée, numéro faux, panne) est
