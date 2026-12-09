@@ -46,7 +46,10 @@ ERROR_MESSAGE = "Une erreur est survenue. Si ça se reproduit, préviens l'admin
 EXPIRED = "Ces boutons ont expiré : relance la commande pour continuer."
 CHOOSE_HELP = ("Clique sur les numéros des lignes à supprimer : elles apparaissent barrées. Rien n'est "
                "supprimé avant le bouton « Supprimer », et la suppression est définitive.")
-EDIT_HELP = "Clique sur le numéro de la ligne à modifier : son texte s'ouvre dans une fenêtre, prêt à corriger."
+# Une correction garde la date de la ligne (voir MemoryStore.edit_line) : le membre doit le savoir, sinon une
+# nouvelle information écrite à la place de l'ancienne passerait pour vieille de plusieurs mois.
+EDIT_HELP = ("Clique sur le numéro de la ligne à modifier : son texte s'ouvre dans une fenêtre, prêt à corriger. "
+             "La ligne garde sa date : pour une nouvelle information, ajoute plutôt une ligne.")
 
 Callback = Callable[[discord.Interaction], Awaitable[None]]
 

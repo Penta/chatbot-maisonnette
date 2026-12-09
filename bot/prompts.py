@@ -91,8 +91,8 @@ MEMBER_MEMORY_NOTE = (
     # Dates mises par le bot (voir MemoryStore._dated) : sans elles, une vieille info passait pour récente. Rika
     # datait déjà certaines lignes elle-même : elle ne doit plus le faire, pour ne pas les dater deux fois.
     "\n- Le bot date chaque ligne nouvelle ou modifiée du mois en cours (« [04/2026] … ») ; une ligne sans date est "
-    "d'avant {undated_before}. N'écris donc jamais toi-même quand tu notes ou mets à jour une information : seules "
-    "les dates qui en font partie (sortie d'un jeu, jour d'un événement) vont dans le texte. Une information "
+    "d'avant {undated_before}. N'écris donc jamais toi-même de date quand tu notes ou mets à jour une information : "
+    "seules les dates qui en font partie (sortie d'un jeu, jour d'un événement) vont dans le texte. Une information "
     "passagère (projet, situation) vieille de plusieurs mois n'est peut-être plus vraie : ne la présente pas comme "
     "récente. Pour corriger une ligne sans changer l'information, ou en résumer plusieurs en une, recopie la date la "
     "plus ancienne (« [avant {undated_before}] » pour une ligne sans date)."

@@ -33,7 +33,7 @@ class PromptsTest(unittest.TestCase):
         # Un fait par ligne, l'essentiel seulement, et pas de date écrite par Rika en plus de celle du bot.
         self.assertIn("un seul fait par ligne (150 caractères au plus)", note)
         self.assertIn("Ne retiens que ce qu'un ami retiendrait", note)
-        self.assertIn("N'écris donc jamais toi-même quand tu notes", note)
+        self.assertIn("N'écris donc jamais toi-même de date quand tu notes", note)
         self.assertNotIn("lignes chacun", note)  # plus de nombre de lignes limité
 
     def test_presence_note_is_not_a_topic(self):

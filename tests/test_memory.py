@@ -853,7 +853,12 @@ class EditLineTest(MemoryTestCase):
 
     async def test_correction_keeps_date(self):
         # Corriger une faute ne rend pas l'information plus récente : la fenêtre montre le texte seul, la date reste.
+        # Le membre en est prévenu, pour ajouter plutôt une ligne quand l'information change.
         self.write(self.FICHE, "[03/2026] habite à Lyonn\nSurnoms : Bobby")
+        card = self.card()
+        await card.send(interaction_mock())
+        screen = shown((await click(card, "Modifier une ligne")).response.edit_message)
+        self.assertIn("La ligne garde sa date : pour une nouvelle information, ajoute plutôt une ligne.", texts(screen))
         window = await self.window(self.card(), 1)
         self.assertEqual(window.input.default, "habite à Lyonn")
         window.input._value = "habite à Lyon"
