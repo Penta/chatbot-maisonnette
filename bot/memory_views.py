@@ -15,7 +15,7 @@ import discord
 
 from .members import MemberRegistry, display_name
 from .memory import (MAX_LINES, MAX_NICKNAME_LENGTH, MAX_NICKNAMES, NICKNAMES_LINE, NOT_SAVED, SELF_FILE,
-                     SERVER_FILE, MemoryStore)
+                     SERVER_FILE, MemoryStore, undated)
 
 logger = logging.getLogger("chatbot.memory")
 
@@ -288,10 +288,11 @@ class MemoryCard:
                       discord.ButtonStyle.danger if chosen else discord.ButtonStyle.secondary)
 
     async def ask_edit(self, interaction: discord.Interaction, index: int) -> None:
-        """Fenêtre pour modifier une ligne, son texte déjà rempli. La ligne des surnoms a sa propre fenêtre."""
+        """Fenêtre pour modifier une ligne, son texte déjà rempli, sans sa date : une correction la garde (voir
+        MemoryStore.edit_line). La ligne des surnoms a sa propre fenêtre."""
         choice = self._choice
-        line = choice.raw[index]
-        if self.target.member_id is not None and NICKNAMES_LINE.match(line.strip()):
+        line = undated(choice.raw[index])
+        if self.target.member_id is not None and NICKNAMES_LINE.match(line):
             await self.ask_nicknames(interaction)
             return
 
@@ -322,7 +323,8 @@ class MemoryCard:
             title = "Ajouter au fichier général" if self.target.member_id is None else "Ajouter à ta fiche"
         await interaction.response.send_modal(TextModal(
             self, title, "Lignes à ajouter", self.store.add_lines,
-            placeholder=f"Une information par ligne ({MAX_LINES} lignes au plus dans le fichier).",
+            placeholder=f"Une information par ligne, datée du mois automatiquement ({MAX_LINES} lignes au plus "
+                        f"dans le fichier).",
             max_length=min(INPUT_MAX, self.store.limit(self.target.file)), done="C'est ajouté."))
 
     async def ask_nicknames(self, interaction: discord.Interaction) -> None:

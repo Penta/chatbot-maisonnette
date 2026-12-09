@@ -35,6 +35,11 @@ MIN_REMOVED = 200
 # membres. Une puce en tête (« - Surnoms : … »), le singulier et le gras (« **Surnom :** … »), que
 # Claude écrit volontiers, sont acceptés.
 NICKNAMES_LINE = re.compile(r"^(?:[-*•]\s*)?\**\s*surnoms?\s*\**\s*:\s*\**\s*(.*)$", re.IGNORECASE)
+# Date en tête d'une ligne : le mois où elle a été notée (« [04/2026] cherche un boulot »), mis par le bot (voir
+# _dated) pour que Claude et les membres voient ce qui est ancien. Les lignes notées avant les dates n'en ont pas ;
+# Claude écrit « [avant 12/2026] » quand il en fusionne une avec d'autres.
+DATE_PREFIX = re.compile(r"^\[(?:avant )?\d{2}/\d{4}\][ \t]*")
+UNDATED_BEFORE = "12/2026"  # mois de l'arrivée des dates : une ligne sans date est plus ancienne
 # Surnoms repris dans la liste : peu nombreux et courts (comme un pseudo Discord), pour qu'une
 # ligne « Surnoms » ne puisse pas glisser un long texte dans le prompt système.
 MAX_NICKNAMES = 5
@@ -95,6 +100,11 @@ MEMORY_TOOL = {
     },
     "strict": True,
 }
+
+
+def undated(line: str) -> str:
+    """Texte d'une ligne sans sa date (« [04/2026] joue à Zelda » → « joue à Zelda »)."""
+    return DATE_PREFIX.sub("", line.strip(), count=1)
 
 
 def _simple(name: str) -> str:
@@ -200,7 +210,7 @@ class MemoryStore:
         # fin avec « ajouter » ou une fiche modifiée à la main ne doit pas être ignorée sans rien dire.
         names: dict[str, str] = {}
         for line in content.splitlines():
-            if match := NICKNAMES_LINE.match(line.strip()):
+            if match := NICKNAMES_LINE.match(undated(line)):  # jamais datée par le bot, mais Claude a pu l'écrire
                 for name in re.split(r"[,;]", match.group(1)):
                     # Astérisques d'un gras qui englobe toute la ligne (« **Surnoms : Bobby, B** »).
                     if 0 < len(name := name.strip(" *")) <= MAX_NICKNAME_LENGTH:
@@ -342,9 +352,9 @@ class MemoryStore:
             if action == "ajouter":
                 if not text:
                     return ToolResult("Rien à ajouter : « texte » est vide.", is_error=True)
-                # Une ligne déjà présente telle quelle n'est pas ajoutée une deuxième fois.
-                existing = {line.strip() for line in before.splitlines()}
-                new_lines = [line for line in text.splitlines() if line.strip() not in existing]
+                # Une ligne déjà présente telle quelle, à sa date près, n'est pas ajoutée une deuxième fois.
+                existing = {undated(line) for line in before.splitlines()}
+                new_lines = [line for line in text.splitlines() if undated(line) not in existing]
                 after = "\n".join([before, *new_lines]) if before else text
             elif action == "remplacer":
                 if not old:
@@ -364,6 +374,7 @@ class MemoryStore:
 
             # Lignes vides laissées par une suppression : retirées.
             after = "\n".join(line.rstrip() for line in after.splitlines() if line.strip())
+            after = self._dated(after, before, written=text)
             if problem := self._too_big(name, after, before):
                 logger.info("Mémoire : %s refusé sur %s (%s) : %s", action, name, label, problem)
                 return ToolResult(
@@ -428,8 +439,9 @@ class MemoryStore:
         """Remplace le texte d'une ligne (numérotée à partir de 0, voir lines), à sa place : mêmes droits
         qu'add_lines (by : son nom, pour les logs). Modifier une ligne revient à la supprimer et à en écrire
         une autre : rien de plus que ce qu'add_lines permet déjà, source citée comprise. Texte vide, ou
-        identique à une autre ligne : la ligne est supprimée. expected : comme pour delete_lines. Renvoie un
-        message d'erreur, ou None."""
+        identique à une autre ligne : la ligne est supprimée. Une correction à la main ne change pas l'information :
+        la ligne garde sa date (la fenêtre n'en montre que le texte), sauf si text en donne une autre. expected :
+        comme pour delete_lines. Renvoie un message d'erreur, ou None."""
         member = MEMBER_FILE.match(name)
         if name not in (SERVER_FILE, SELF_FILE) and not member:
             return "Ce fichier ne peut pas être modifié à la main."
@@ -443,9 +455,13 @@ class MemoryStore:
                 return ("Le fichier a changé entre-temps (nouvelle note, ou autre modification) : rien n'a été "
                         "modifié. Recommence avec « Modifier une ligne ».")
             lines = [line for line in current.splitlines() if line.strip()]
-            # Mot pour mot une autre ligne : elle n'est pas doublée (comme dans add_lines), la ligne modifiée part.
-            others = {line.strip() for i, line in enumerate(lines) if i != index}
-            lines[index:index + 1] = [new_line] if new_line and new_line not in others else []
+            old = lines[index] if index < len(lines) else ""
+            if new_line and not DATE_PREFIX.match(new_line) and (date := DATE_PREFIX.match(old.strip())):
+                new_line = f"{date.group(0).strip()} {new_line}"
+            # Mot pour mot une autre ligne, à sa date près : elle n'est pas doublée (comme dans add_lines), la ligne
+            # modifiée part.
+            others = {undated(line) for i, line in enumerate(lines) if i != index}
+            lines[index:index + 1] = [new_line] if new_line and undated(new_line) not in others else []
             after = "\n".join(lines)
             if error := self._too_big(name, after, current):
                 if member:  # message pour le membre, pas pour Claude (le nom du fichier ne lui dit rien)
@@ -476,9 +492,9 @@ class MemoryStore:
                 return "La mémoire n'est pas activée : rien n'a été ajouté."
             current = self.read(name)
             lines = [line for line in current.splitlines() if line.strip()]
-            existing = {line.strip() for line in lines}
-            lines += [line for line in dict.fromkeys(new_lines) if line not in existing]
-            after = "\n".join(lines)
+            existing = {undated(line) for line in lines}
+            lines += [line for line in dict.fromkeys(new_lines) if undated(line) not in existing]
+            after = self._dated("\n".join(lines), current, written="\n".join(new_lines))
             if error := self._too_big(name, after, current):
                 if member:  # message pour le membre, pas pour Claude (le nom du fichier ne lui dit rien)
                     return ("Ta fiche serait trop longue : supprimes-en des lignes (« Supprimer des lignes ») "
@@ -508,7 +524,7 @@ class MemoryStore:
             if not self.members.memory_enabled(member_id):
                 return "La mémoire n'est pas activée : rien n'a été enregistré."
             current = self.read(name)
-            others = [line for line in current.splitlines() if line.strip() and not NICKNAMES_LINE.match(line.strip())]
+            others = [line for line in current.splitlines() if line.strip() and not NICKNAMES_LINE.match(undated(line))]
             after = "\n".join(([f"Surnoms : {', '.join(names)}"] if names else []) + others)
             # Message pour le membre, pas pour Claude (le nom du fichier ne lui dit rien).
             if self._too_big(name, after, current):
@@ -579,6 +595,35 @@ class MemoryStore:
         return None
 
     # ------------------------------------------------------------ internes
+
+    def _dated(self, after: str, before: str, written: str) -> str:
+        """Nouveau contenu d'un fichier, ses lignes nouvelles ou modifiées datées du mois (« [04/2026] … ») : une
+        information mise à jour prend la date du jour. Restent telles quelles : les lignes inchangées (sans date,
+        pour celles d'avant les dates), la ligne des surnoms, et celles dont la date figure dans le texte écrit
+        (written : Claude la recopie quand il fusionne des lignes ou corrige sans changer l'information). Une ligne
+        recopiée sans sa date reprend la sienne : réécrire le fichier ne rajeunit pas une vieille information. Une
+        même information en double (à sa date près) n'est gardée qu'une fois."""
+        unchanged = {line.strip() for line in before.splitlines()}
+        previous = {undated(line): line for line in before.splitlines()}  # texte sans date → ligne d'avant
+        month = self._this_month()
+        lines, seen = [], set()
+        for line in after.splitlines():
+            text = undated(line)
+            if text in seen:
+                continue
+            seen.add(text)
+            date = DATE_PREFIX.match(line.strip())
+            if (line.strip() in unchanged or NICKNAMES_LINE.match(text)
+                    or (date is not None and date.group(0).strip() in written)):
+                lines.append(line)
+            elif date is None and text in previous:
+                lines.append(previous[text])
+            else:
+                lines.append(f"[{month}] {text}")
+        return "\n".join(lines)
+
+    def _this_month(self) -> str:
+        return datetime.now(self.timezone).strftime("%m/%Y")
 
     def _too_big(self, name: str, after: str, before: str) -> str | None:
         """Pourquoi ce nouveau contenu dépasse la taille d'un fichier (caractères ou MAX_LINES lignes), ou

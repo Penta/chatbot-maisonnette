@@ -19,6 +19,8 @@ from bot.memory import (EDITS_FILE, MAX_ATTACHED_NOTES, MAX_LINES, MAX_NICKNAME_
                         SELF_FILE, SERVER_FILE, MemoryStore)
 
 MEMBER_ID = 111
+# Date que le bot met en tête des lignes notées pendant les tests (voir MemoryStore._dated).
+NOW = "[12/2026] "
 
 
 class MemoryTestCase(unittest.IsolatedAsyncioTestCase):
@@ -29,6 +31,9 @@ class MemoryTestCase(unittest.IsolatedAsyncioTestCase):
         await members.see(MEMBER_ID, "bob", "Bob")
         await members.set_memory(MEMBER_ID, True)
         self.store = MemoryStore(self.root / "memories", members, member_limit=3000, server_limit=4000)
+        month = mock.patch.object(MemoryStore, "_this_month", return_value=NOW.strip(" []"))
+        month.start()
+        self.addCleanup(month.stop)
 
     async def asyncTearDown(self):
         self._tmp.cleanup()
@@ -554,14 +559,14 @@ class MemberRefTest(MemoryTestCase):
 
     async def test_written_as_id(self):
         await self.tool(fichier=self.fiche, texte="part à Rome (d'après @alice.)")
-        self.assertEqual(self.raw(self.fiche), "part à Rome (d'après <@222>.)")
+        self.assertEqual(self.raw(self.fiche), NOW + "part à Rome (d'après <@222>.)")
 
     async def test_unknown_or_ambiguous_username_left_as_is(self):
         # Nom d'utilisateur libéré par un compte puis repris par un autre : deux entrées le portent.
         await self.members.see(333, "carl", "Carl")
         await self.members.see(444, "carl", "Carl bis")
         await self.tool(fichier=self.fiche, texte="d'après @carl et @inconnu, écrit à bob@mail.fr")
-        self.assertEqual(self.raw(self.fiche), "d'après @carl et @inconnu, écrit à bob@mail.fr")
+        self.assertEqual(self.raw(self.fiche), NOW + "d'après @carl et @inconnu, écrit à bob@mail.fr")
 
     async def test_read_and_replaced_with_username(self):
         self.write(self.fiche, "joue à Zelda (d'après <@222>)")
@@ -569,7 +574,7 @@ class MemberRefTest(MemoryTestCase):
         self.assertIn("(d'après @alice)", (await self.tool(commande="lire", fichier=self.fiche)).content)
         await self.tool(commande="remplacer", fichier=self.fiche, ancien="Zelda (d'après @alice)",
                         texte="Elden Ring (d'après @alice)")
-        self.assertEqual(self.raw(self.fiche), "joue à Elden Ring (d'après <@222>)")
+        self.assertEqual(self.raw(self.fiche), NOW + "joue à Elden Ring (d'après <@222>)")  # mise à jour : datée
 
     async def test_follows_name_change(self):
         self.write(self.fiche, "joue à Zelda (d'après <@222>)")
@@ -594,7 +599,7 @@ class MemberRefTest(MemoryTestCase):
         # L'administrateur est libre de citer un membre, et le voit par son nom dans /memoire-serveur.
         self.write(SERVER_FILE, "soirée jeux le vendredi")
         self.assertIsNone(await self.store.add_lines(SERVER_FILE, "tournoi en mai (d'après <@222>)", by="admin"))
-        self.assertEqual(self.raw(SERVER_FILE), "soirée jeux le vendredi\ntournoi en mai (d'après <@222>)")
+        self.assertEqual(self.raw(SERVER_FILE), f"soirée jeux le vendredi\n{NOW}tournoi en mai (d'après <@222>)")
 
     async def test_forget_replaces_mentions_whatever_the_name(self):
         # Bob a pris le pseudo d'Alice : sa mention à lui est retirée, celle d'Alice reste.
@@ -729,7 +734,7 @@ class DeleteLinesTest(MemoryTestCase):
         await click(card, "1")
         await self.tool(commande="reecrire", fichier=self.FICHE, texte="joue à Zelda\nhabite à Lyon")
         interaction = await click(card, "Supprimer 1 ligne")
-        self.assertEqual(self.store.read(self.FICHE), "joue à Zelda\nhabite à Lyon")
+        self.assertEqual(self.store.read(self.FICHE), f"{NOW}joue à Zelda\nhabite à Lyon")
         self.assertIn("a changé", note(interaction.edit_original_response))
 
     async def test_long_line_shown_whole(self):
@@ -844,6 +849,22 @@ class EditLineTest(MemoryTestCase):
         interaction = await click(card, str(number))
         return interaction.response.send_modal.call_args.args[0]
 
+    async def test_correction_keeps_date(self):
+        # Corriger une faute ne rend pas l'information plus récente : la fenêtre montre le texte seul, la date reste.
+        self.write(self.FICHE, "[03/2026] habite à Lyonn\nSurnoms : Bobby")
+        window = await self.window(self.card(), 1)
+        self.assertEqual(window.input.default, "habite à Lyonn")
+        window.input._value = "habite à Lyon"
+        await window.on_submit(interaction_mock(done=True))
+        self.assertEqual(self.store.read(self.FICHE), "[03/2026] habite à Lyon\nSurnoms : Bobby")
+        # Une autre date écrite à la main est prise ; une ligne sans date en reste une.
+        self.assertIsNone(await self.store.edit_line(self.FICHE, 0, "[01/2025] habite à Lyon", by="bob",
+                                                     expected=self.store.read(self.FICHE)))
+        self.assertEqual(self.store.read(self.FICHE), "[01/2025] habite à Lyon\nSurnoms : Bobby")
+        self.write(self.FICHE, "habite à Lyonn")
+        self.assertIsNone(await self.store.edit_line(self.FICHE, 0, "habite à Lyon", by="bob", expected="habite à Lyonn"))
+        self.assertEqual(self.store.read(self.FICHE), "habite à Lyon")
+
     async def test_line_replaced_in_place(self):
         self.write(self.FICHE, "habite à Lyon\njoue à Zelda\naime les lasagnes")
         card = self.card()
@@ -927,7 +948,7 @@ class EditLineTest(MemoryTestCase):
         window.input._value = "habite à Villeurbanne"
         interaction = interaction_mock(done=True)
         await window.on_submit(interaction)
-        self.assertEqual(self.store.read(self.FICHE), "joue à Zelda\nhabite à Lyon")
+        self.assertEqual(self.store.read(self.FICHE), f"{NOW}joue à Zelda\nhabite à Lyon")
         message = interaction.followup.send.call_args
         self.assertIn("a changé", message.args[0])
         self.assertIn("Villeurbanne".encode(), message.kwargs["file"].fp.getvalue())  # texte rendu, pas perdu
@@ -1005,7 +1026,7 @@ class AddLinesTest(MemoryTestCase):
         interaction = interaction_mock(done=True)
         with self.assertLogs("chatbot.memory", "INFO") as logs:
             await window.on_submit(interaction)
-        self.assertEqual(self.server_file(), "soirée jeux le vendredi\ntournoi en mai\nbarbecue en juin")
+        self.assertEqual(self.server_file(), f"soirée jeux le vendredi\n{NOW}tournoi en mai\n{NOW}barbecue en juin")
         self.assertEqual(note(interaction.edit_original_response), "C'est ajouté.")
         self.assertTrue(any("barbecue en juin" in line for line in logs.output))
 
@@ -1026,9 +1047,9 @@ class AddLinesTest(MemoryTestCase):
         await self.members.see(222, "alice", "Alice")
         self.assertIsNone(await self.store.add_lines(SERVER_FILE, "soirée jeux d'après @alice\nrdv @20h",
                                                      by="admin"))
-        self.assertEqual(self.server_file(), "soirée jeux d'après <@222>\nrdv @20h")
+        self.assertEqual(self.server_file(), f"{NOW}soirée jeux d'après <@222>\n{NOW}rdv @20h")
         await self.tool(commande="remplacer", ancien="d'après @alice", texte="d'après @alice, le vendredi")
-        self.assertEqual(self.server_file(), "soirée jeux d'après <@222>, le vendredi\nrdv @20h")
+        self.assertEqual(self.server_file(), f"{NOW}soirée jeux d'après <@222>, le vendredi\n{NOW}rdv @20h")
         # Déjà là sous l'autre forme : pas ajoutée une deuxième fois.
         self.assertIsNone(await self.store.add_lines(SERVER_FILE, "rdv @20h", by="admin"))
         self.assertEqual(len(self.store.lines(SERVER_FILE)), 2)
@@ -1065,7 +1086,8 @@ class MemberAddLinesTest(MemoryTestCase):
         interaction = interaction_mock(done=True)
         with self.assertLogs("chatbot.memory", "INFO") as logs:
             await window.on_submit(interaction)
-        self.assertEqual(self.store.read(self.FICHE), "Surnoms : Bobby\nhabite à Lyon\njoue à Zelda\nami de <@222>")
+        self.assertEqual(self.store.read(self.FICHE),
+                         f"Surnoms : Bobby\nhabite à Lyon\n{NOW}joue à Zelda\n{NOW}ami de <@222>")
         self.assertEqual(note(interaction.edit_original_response), "C'est ajouté.")
         # Comme ce que Claude note dans une fiche : le texte n'est pas gardé au log.
         self.assertFalse(any("Zelda" in line for line in logs.output))
@@ -1449,6 +1471,82 @@ class AnswerBeforeWritingTest(MemoryTestCase):
         interaction.response.send_message.assert_awaited_once()
 
 
+class DatesTest(MemoryTestCase):
+    """Le bot date chaque ligne nouvelle ou modifiée : Rika et les membres voient ce qui est ancien, et une vieille
+    information (« cherche un boulot ») ne passe plus pour récente."""
+
+    FICHE = f"membres/{MEMBER_ID}.md"
+
+    async def test_new_lines_dated_older_ones_untouched(self):
+        # Les lignes d'avant les dates restent sans date : les dater d'aujourd'hui les ferait passer pour récentes.
+        self.write(self.FICHE, "cherche un boulot\n[03/2026] joue à Zelda")
+        await self.tool(fichier=self.FICHE, texte="habite à Lyon")
+        self.assertEqual(self.store.read(self.FICHE), f"cherche un boulot\n[03/2026] joue à Zelda\n{NOW}habite à Lyon")
+        self.assertIn(f"{NOW}habite à Lyon", self.store.notes_for([MEMBER_ID]))  # Rika voit la date
+
+    async def test_nicknames_line_not_dated(self):
+        await self.tool(fichier=self.FICHE, texte="Surnoms : Bobby\nhabite à Lyon")
+        self.assertEqual(self.store.read(self.FICHE), f"Surnoms : Bobby\n{NOW}habite à Lyon")
+        self.write(self.FICHE, "[12/2026] Surnoms : Bobby")  # écrite datée par Claude : toujours reconnue
+        self.assertEqual(self.store._nicknames(self.store.read(self.FICHE)), ["Bobby"])
+
+    async def test_same_information_not_added_twice(self):
+        self.write(self.FICHE, "[03/2026] joue à Zelda")
+        result = await self.tool(fichier=self.FICHE, texte="joue à Zelda")
+        self.assertIn("Aucun changement", result.content)
+        self.assertIsNone(await self.store.add_lines(self.FICHE, "joue à Zelda", by="bob"))
+        self.assertEqual(self.store.read(self.FICHE), "[03/2026] joue à Zelda")
+
+    async def test_updated_information_gets_new_date(self):
+        self.write(self.FICHE, "[03/2026] cherche un boulot\n[04/2026] joue à Zelda")
+        await self.tool(commande="remplacer", fichier=self.FICHE, ancien="cherche un boulot", texte="a trouvé un boulot")
+        await self.tool(commande="remplacer", fichier=self.FICHE, ancien="[04/2026] joue à Zelda",
+                        texte="joue à Elden Ring")
+        self.assertEqual(self.store.read(self.FICHE), f"{NOW}a trouvé un boulot\n{NOW}joue à Elden Ring")
+
+    async def test_correction_keeps_written_date(self):
+        # Claude corrige sans changer l'information : il recopie la date, qui reste.
+        self.write(self.FICHE, "[03/2026] habite à Lyonn")
+        await self.tool(commande="remplacer", fichier=self.FICHE, ancien="[03/2026] habite à Lyonn",
+                        texte="[03/2026] habite à Lyon")
+        self.assertEqual(self.store.read(self.FICHE), "[03/2026] habite à Lyon")
+
+    async def test_merge_keeps_written_dates(self):
+        # Fiche pleine : Claude fusionne des lignes en gardant la date la plus ancienne, « avant » pour une sans date.
+        self.write(self.FICHE, "[03/2026] joue à Zelda\n[05/2026] joue à Mario\nhabite à Lyon\ncherche un boulot")
+        await self.tool(commande="reecrire", fichier=self.FICHE,
+                        texte="[03/2026] joue à Zelda et Mario\nhabite à Lyon\n[avant 12/2026] a cherché un boulot\n"
+                              "adore les chats")
+        self.assertEqual(self.store.read(self.FICHE), "[03/2026] joue à Zelda et Mario\nhabite à Lyon\n"
+                                                      f"[avant 12/2026] a cherché un boulot\n{NOW}adore les chats")
+
+    async def test_line_copied_without_date_keeps_it(self):
+        # Fiche réécrite, une ligne recopiée sans sa date : elle ne doit pas passer pour récente. Une information en
+        # double (à sa date près) n'est gardée qu'une fois.
+        self.write(self.FICHE, "[03/2026] cherche un boulot\nhabite à Lyon")
+        await self.tool(commande="reecrire", fichier=self.FICHE,
+                        texte="cherche un boulot\nhabite à Lyon\n[03/2026] cherche un boulot\nadore les chats")
+        self.assertEqual(self.store.read(self.FICHE), f"[03/2026] cherche un boulot\nhabite à Lyon\n{NOW}adore les chats")
+
+    async def test_all_files_dated(self):
+        await self.tool(texte="tournoi en mai")
+        await self.tool(fichier=SELF_FILE, texte="animaux : trois perroquets")
+        self.assertEqual(self.server_file(), NOW + "tournoi en mai")
+        self.assertEqual(self.store.read(SELF_FILE), NOW + "animaux : trois perroquets")
+
+
+class ThisMonthTest(unittest.TestCase):
+    """Hors de MemoryTestCase, qui fixe le mois : le vrai, dans le fuseau horaire du bot."""
+
+    def test_month_in_bot_timezone(self):
+        store = MemoryStore.__new__(MemoryStore)  # sans __init__ : pas de dossier à créer
+        store.timezone = mock.sentinel.timezone
+        with mock.patch("bot.memory.datetime") as clock:
+            clock.now.return_value = datetime(2027, 1, 1, 0, 30)
+            self.assertEqual(store._this_month(), "01/2027")
+        clock.now.assert_called_once_with(mock.sentinel.timezone)
+
+
 class SelfFileTest(MemoryTestCase):
     """Rika note ce qu'elle raconte de sa vie dans sa propre fiche ; les administrateurs la voient et la corrigent
     avec /memoire membre:@Rika."""
@@ -1462,10 +1560,10 @@ class SelfFileTest(MemoryTestCase):
         # Elle va dans le prompt système : son texte est gardé au log, comme celui du fichier général.
         with self.assertLogs("chatbot.memory", "INFO") as logs:
             await self.tool(fichier=SELF_FILE, texte="animaux : trois perroquets")
-        self.assertEqual(self.store.read(SELF_FILE), "animaux : trois perroquets")
+        self.assertEqual(self.store.read(SELF_FILE), NOW + "animaux : trois perroquets")
         self.assertTrue(any("trois perroquets" in line for line in logs.output))
         result = await self.tool(commande="lire", fichier="memories/moi.md")
-        self.assertEqual(result.content, "animaux : trois perroquets")
+        self.assertEqual(result.content, NOW + "animaux : trois perroquets")
         self.assertIn(f"/{self.store.member_limit} caractères", (await self.tool(fichier=SELF_FILE, texte="a")).content)
 
     async def test_admin_screen(self):
@@ -1483,7 +1581,7 @@ class SelfFileTest(MemoryTestCase):
         self.assertIsNone(await self.store.add_lines(SELF_FILE, "anime préféré : Frieren", by="admin"))
         self.assertIsNone(await self.store.edit_line(SELF_FILE, 0, "animaux : deux perroquets", by="admin",
                                                      expected=self.store.read(SELF_FILE)))
-        self.assertEqual(self.store.read(SELF_FILE), "animaux : deux perroquets\nanime préféré : Frieren")
+        self.assertEqual(self.store.read(SELF_FILE), f"animaux : deux perroquets\n{NOW}anime préféré : Frieren")
         interaction = interaction_mock()
         await self.card().ask_add(interaction)
         self.assertEqual(interaction.response.send_modal.call_args.args[0].title, "Ajouter à la fiche de Rika")
