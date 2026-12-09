@@ -31,7 +31,7 @@ import discord
 from .anime_history import AnimeHistory
 from .anime_history import available as available_episodes
 from .memory import ToolResult
-from .presence_sources import Game, PresenceSources, SourceError, Track
+from .presence_sources import Anime, Game, PresenceSources, SourceError, Track
 
 if TYPE_CHECKING:
     from discord.ext import commands
@@ -53,6 +53,7 @@ DND_REPLY_MINUTES = (5, 15)  # délai de réponse en « Ne pas déranger »
 
 # Durée de chaque statut, tirée au sort entre ces bornes.
 ANIME_EPISODES = (1, 5)
+NEW_UNIVERSE_ATTEMPTS = 3  # animes tirés au plus pour trouver un nouvel univers à regarder (voir choose_anime)
 MUSIC_TRACKS = (6, 20)
 MINUTES = {  # en minutes
     "jeu": (45, 120),
@@ -86,8 +87,8 @@ class Status:
     details: str | None = None  # présentation du jeu, pour Claude uniquement
     episodes: int | None = None  # épisodes de l'anime sortis jusqu'ici (None : inconnu)
     airing: bool = False  # anime en cours de diffusion : son dernier épisode sorti n'est pas la fin
-    follows: bool = False  # saison qui suit une saison précédente, déjà vue (voir anime_history.py)
-    sequel: bool = False  # une saison suivante existe : le dernier épisode n'est pas la fin de l'histoire
+    follows: bool = False  # étape d'un univers qui suit ce qu'il a déjà vu (voir anime_history.py)
+    sequel: bool = False  # une étape suit dans son univers : le dernier épisode n'est pas la fin de l'histoire
 
     def activity(self) -> discord.BaseActivity | None:
         if self.kind is Kind.ANIME:
@@ -134,7 +135,7 @@ class Status:
             total = f" sur {self.episodes}" if self.episodes else ""
             season = " de cette saison" if self.follows else ""
             if self.episode == 1 and self.follows:
-                seen = "tu commences cette saison, après avoir vu la précédente"
+                seen = "tu commences cette saison, après avoir vu ce qui la précède"
             elif self.episode == 1:
                 seen = "tu commences la série"
             elif self.episode == 2:
@@ -422,25 +423,58 @@ class PresenceManager:
             await self.check_anime()
 
     async def check_anime(self) -> None:
-        """Vérifie sur AniList, une fois par jour avec les listes, les séries en diffusion sorties du top 500 : sans
-        cela, le bot ne saurait pas qu'elles ont de nouveaux épisodes, ou que leur saison est finie. AniList qui ne
-        répond pas : rien ne change, nouvel essai le lendemain."""
-        # Saisons suivantes à enchaîner absentes du top : récupérées ici (celles du top le sont au tirage, voir draw).
-        top = {anime.anilist_id for anime in self.sources.anime}
-        sequels = [i for i in self.anime_history.next_seasons(self.sources.anime) if i not in top]
-        ids = list(dict.fromkeys(self.anime_history.to_check(self.sources.anime) + sequels))
-        if not ids:
-            return
+        """Vérifie sur AniList, une fois par jour avec les listes : les séries en diffusion sorties du top 500 (sans
+        cela, le bot ne saurait pas qu'elles ont de nouveaux épisodes, ou que leur saison est finie), les univers
+        qu'AniList n'a pas pu décrire au tirage, et la dernière étape de chaque univers, pour une suite sortie depuis.
+        AniList qui ne répond pas : rien ne change, nouvel essai le lendemain."""
         try:
-            animes = await self.sources.fetch_anime_by_ids(ids)
+            if ids := self.anime_history.to_check(self.sources.anime):
+                self.anime_history.update(await self.sources.fetch_anime_by_ids(ids))
+            for anilist_id in self.anime_history.to_discover():
+                await self.add_universe(anilist_id)
+            if ids := self.anime_history.last_steps():
+                kept, skipped = self.anime_history.known_ids()
+                for anilist_id in sorted(await self.sources.fetch_links(ids) - kept - skipped):
+                    await self.add_universe(anilist_id)
         except SourceError as exc:
-            logger.warning("Animes en diffusion hors du top : vérification impossible sur AniList (%s).", exc)
-            return
+            logger.warning("Animes : vérification impossible sur AniList (%s).", exc)
         except Exception:  # réponse d'une forme inattendue : au démarrage, ne pas arrêter la gestion du statut
-            logger.exception("Animes en diffusion hors du top : réponse inattendue d'AniList.")
-            return
-        self.anime_history.update(animes)
-        self.anime_history.link_next_seasons(animes, self.sources.anime)
+            logger.exception("Animes : réponse inattendue d'AniList.")
+
+    async def add_universe(self, anilist_id: int) -> str | None:
+        """Découvre sur AniList l'univers de cet anime et l'ajoute à l'historique (étapes nouvelles seulement) ;
+        renvoie sa clé. Lève SourceError."""
+        kept, skipped = self.anime_history.known_ids()
+        steps, dropped, linked = await self.sources.fetch_universe(anilist_id, kept, skipped)
+        return self.anime_history.add_universe(steps, dropped, linked | ({anilist_id} & kept))
+
+    async def choose_anime(self) -> tuple[Anime, int]:
+        """Anime à regarder et premier épisode. Pour un nouvel univers, il est d'abord découvert sur AniList, et
+        commence par sa première étape sortie : tirer la saison 3 fait commencer par la saison 1. Tiré sans rien à
+        regarder (version alternative d'une étape déjà là), un autre est essayé. AniList injoignable : un univers en
+        cours, sinon l'anime tiré seul, décrit plus tard par la vérification quotidienne."""
+        for _ in range(NEW_UNIVERSE_ATTEMPTS):
+            anime, first = self.anime_history.choose(self.sources.anime)
+            if first is not None:
+                return anime, first
+            if anime.anilist_id is None:
+                break
+            try:
+                key = await self.add_universe(anime.anilist_id)
+            except Exception as exc:  # SourceError, ou réponse d'une forme inattendue
+                if isinstance(exc, SourceError):
+                    logger.warning("Anime : univers de « %s » pas découvert sur AniList (%s).", anime.title, exc)
+                else:  # bug possible : la trace complète est gardée
+                    logger.exception("Anime : univers de « %s » pas découvert, erreur inattendue.", anime.title)
+                if ongoing := self.anime_history.ongoing(self.sources.anime):
+                    return random.choice(ongoing)
+                break
+            if anime.title not in self.anime_history.series:  # OVA tirée du top : écartée, pour ne pas la retirer
+                self.anime_history.add_universe([], [anime], discovered=False)
+            if key is not None and (step := self.anime_history.next_step(key, self.sources.anime)):
+                return step
+        key = self.anime_history.add_universe([anime], discovered=False)
+        return self.anime_history.next_step(key, self.sources.anime) or (anime, 1)
 
     async def _step(self, skipped: bool = False) -> datetime:
         """Passe à l'étape suivante quand la précédente est finie (ou abandonnée avec /skip : skipped) ; renvoie
@@ -492,15 +526,16 @@ class PresenceManager:
         speed = self.settings.presence_speed
 
         if kind is Kind.ANIME:
-            self.anime_history.link_next_seasons(self.sources.anime, self.sources.anime)  # saisons suivantes du top
-            anime, first = self.anime_history.choose(self.sources.anime)
-            self.anime_history.start(anime)
+            anime, first = await self.choose_anime()
+            self.anime_history.refresh(anime)
+            index, count = self.anime_history.position(anime.title)  # place dans son univers
+            follows, sequel = index > 0, index < count - 1
             if anime.movie:  # un film en plusieurs parties dure le temps de toutes ses parties
-                movie = Status(kind, title=anime.title, follows=anime.follows, sequel=anime.next_season is not None)
+                movie = Status(kind, title=anime.title, follows=follows, sequel=sequel)
                 return [(movie, (anime.episodes or 1) * anime.duration * 60 / speed)]
             count = min(random.randint(*ANIME_EPISODES), available_episodes(anime) - first + 1)
             return [(Status(kind, title=anime.title, episode=n, episodes=anime.episodes, airing=anime.airing,
-                            follows=anime.follows, sequel=anime.next_season is not None),
+                            follows=follows, sequel=sequel),
                      anime.duration * 60 / speed) for n in range(first, first + count)]
 
         if kind is Kind.MUSIC:

@@ -18,10 +18,17 @@ ANILIST_URL = "https://graphql.anilist.co"
 ANILIST_FIELDS = ("id title { romaji } format status episodes duration nextAiringEpisode { episode } "
                   "startDate { year month day } "
                   "relations { edges { relationType node { id format startDate { year month day } } } }")
-# Formats des étapes d'une histoire, enchaînées dans l'ordre de sortie (voir season_links) : saisons et films, comme
-# celui de Kimetsu no Yaiba entre ses saisons 1 et 2. Les OVA et épisodes spéciaux, souvent des histoires annexes,
-# n'en font pas partie.
+# Formats des étapes d'un univers, regardées dans l'ordre de sortie (voir fetch_universe) : séries et films, comme
+# celui de Kimetsu no Yaiba entre deux saisons. Les OVA et épisodes spéciaux, souvent des histoires annexes, ne sont
+# pas regardés, mais relient les saisons entre elles (Tensura : saison 1, OVA, saison 2).
 STEP_FORMATS = ("TV", "TV_SHORT", "ONA", "MOVIE")
+# Liens qui font un univers : la trame principale. Les spin-offs, histoires annexes, parodies ou récaps (« SIDE_STORY »,
+# « SPIN_OFF », « SUMMARY »…) n'en font pas partie : Detective Conan ou Fate entraîneraient sinon des dizaines d'entrées.
+UNIVERSE_RELATIONS = ("PREQUEL", "SEQUEL")
+MAX_UNIVERSE_MEDIA = 60  # animes lus au plus pour un univers, OVA comprises
+MAX_UNIVERSE_STEPS = 30  # étapes gardées au plus, les premières sorties
+MAX_UNIVERSE_REQUESTS = 10  # requêtes au plus pour découvrir un univers (une par « niveau » de suites)
+SHORT_SERIES = 13  # épisodes au plus d'une version TV d'un film, écartée comme doublon (voir universe_steps)
 ANILIST_QUERY = """
 query ($page: Int) {
   Page(page: $page, perPage: 50) {
@@ -29,11 +36,11 @@ query ($page: Int) {
   }
 }
 """ % ANILIST_FIELDS
-# Séries précises, par identifiant (voir fetch_anime_by_ids), 50 au plus par requête.
+# Animes précis, par identifiant (voir fetch_media), 50 au plus par requête ; pas de contenu pour adultes, comme le top.
 ANILIST_IDS_QUERY = """
 query ($ids: [Int]) {
   Page(perPage: 50) {
-    media(id_in: $ids, type: ANIME) { %s }
+    media(id_in: $ids, type: ANIME, isAdult: false) { %s }
   }
 }
 """ % ANILIST_FIELDS
@@ -69,8 +76,7 @@ class Anime:
     movie: bool = False   # film ou épisode unique : affiché sans numéro d'épisode
     airing: bool = False  # en cours de diffusion : d'autres épisodes sortiront (voir anime_history)
     anilist_id: int | None = None  # pour retrouver la série sur AniList une fois sortie du top
-    follows: bool = False  # suite d'une saison précédente : jamais commencée seule (voir anime_history)
-    next_season: int | None = None  # identifiant AniList de la saison suivante, enchaînée une fois celle-ci finie
+    released: tuple[int, int, int] | None = None  # date de sortie (mois et jour à 0 s'ils manquent) : ordre d'un univers
 
 
 @dataclass(frozen=True)
@@ -106,29 +112,6 @@ def release_date(media: dict) -> tuple[int, int, int] | None:
     return date["year"], date.get("month") or 0, date.get("day") or 0
 
 
-def season_links(m: dict) -> tuple[bool, int | None]:
-    """(suite d'une étape précédente, identifiant de l'étape suivante) d'une réponse d'AniList : saisons et films
-    (STEP_FORMATS), dans l'ordre de sortie. AniList appelle aussi « précédent » ce qui raconte l'avant de l'histoire
-    mais est sorti après : le film Jujutsu Kaisen 0 (2021) pour la saison 1 de Jujutsu Kaisen (2020), un court
-    spin-off (2024) pour One Piece (1999). Un précédent ne compte donc que s'il est sorti avant ; sans date connue,
-    seulement s'il s'agit d'une série. L'étape suivante est la suite sortie la première : pour Kimetsu no Yaiba, le
-    film Mugen Ressha-hen (2020) plutôt que sa version TV (2021), qui raconte la même chose."""
-    released = release_date(m)
-    edges = [edge for edge in ((m.get("relations") or {}).get("edges") or []) if isinstance(edge, dict)]
-    steps = [(edge.get("relationType"), node) for edge in edges
-             if isinstance(node := edge.get("node"), dict) and node.get("format") in STEP_FORMATS]
-
-    def before(node: dict) -> bool:
-        if (date := release_date(node)) is None or released is None:
-            return node.get("format") != "MOVIE"
-        return date < released
-    follows = any(relation == "PREQUEL" and before(node) for relation, node in steps)
-    following = [node for relation, node in steps if relation == "SEQUEL" and isinstance(node.get("id"), int)]
-    # Sans date, une suite passe après celles qui en ont une ; à égalité, l'ordre d'AniList.
-    following.sort(key=lambda node: release_date(node) or (9999, 0, 0))
-    return follows, following[0]["id"] if following else None
-
-
 def parse_anime(m: dict) -> Anime | None:
     """Anime d'une réponse d'AniList, ou None s'il n'est pas regardable (pas encore sorti, sans titre, ou en
     diffusion sans date du prochain épisode)."""
@@ -150,10 +133,60 @@ def parse_anime(m: dict) -> Anime | None:
     # Une série qui n'a encore qu'un épisode sorti garde le sien.
     movie = m.get("format") == "MOVIE" or (status == "FINISHED" and episodes == 1)
     anilist_id = m.get("id") if isinstance(m.get("id"), int) else None
-    follows, next_season = season_links(m)
     return Anime(title, episodes, m.get("duration") or DEFAULT_EPISODE_DURATION, movie,
-                 airing=status in ("RELEASING", "HIATUS"), anilist_id=anilist_id, follows=follows,
-                 next_season=next_season)
+                 airing=status in ("RELEASING", "HIATUS"), anilist_id=anilist_id, released=release_date(m))
+
+
+def linked_ids(m: dict) -> list[int]:
+    """Identifiants des animes reliés à celui-ci dans un même univers (voir UNIVERSE_RELATIONS)."""
+    edges = (m.get("relations") or {}).get("edges") or []
+    return [edge["node"]["id"] for edge in edges
+            if isinstance(edge, dict) and edge.get("relationType") in UNIVERSE_RELATIONS
+            and isinstance(edge.get("node"), dict) and isinstance(edge["node"].get("id"), int)]
+
+
+def universe_steps(media: dict[int, dict], kept: set[int] = frozenset(), skipped: set[int] = frozenset()
+                   ) -> tuple[list[Anime], list[Anime]]:
+    """Étapes regardables d'un univers (séries et films sortis), dans l'ordre de sortie, et animes écartés.
+
+    Écartés, dans l'ordre de sortie : une version alternative (lien « ALTERNATIVE » d'AniList) d'une étape gardée
+    (le film Mugen Ressha-hen et sa version TV, Dragon Ball Z et son remontage Dragon Ball Kai), et une étape dont
+    toutes les étapes précédentes sont écartées (Unlimited Blade Works 2nd Season, après la version alternative
+    écartée). Pour Fate, une seule version de l'histoire est donc regardée, la première sortie. Exception : une série
+    de plus de SHORT_SERIES épisodes qui reprend seulement des films est gardée, elle les prolonge (Dragon Ball Super,
+    après les films Kami to Kami et Fukkatsu no « F »). kept et skipped :
+    étapes déjà gardées ou écartées de l'historique, pour un univers qui s'agrandit."""
+    candidates = sorted(((anime, m) for m in media.values()
+                         if m.get("format") in STEP_FORMATS and (anime := parse_anime(m))),
+                        key=lambda item: universe_order(item[0]))
+    candidate_ids = {anime.anilist_id for anime, _ in candidates}
+    movies = {anime.anilist_id for anime, _ in candidates if anime.movie}
+    kept, skipped = set(kept), set(skipped)
+    steps, dropped = [], []
+    for anime, m in candidates:
+        edges = [edge for edge in (m.get("relations") or {}).get("edges") or [] if isinstance(edge, dict)
+                 and isinstance(edge.get("node"), dict) and isinstance(edge["node"].get("id"), int)]
+        alternatives = {edge["node"]["id"] for edge in edges if edge.get("relationType") == "ALTERNATIVE"} & kept
+        before = {edge["node"]["id"] for edge in edges if edge.get("relationType") == "PREQUEL"}
+        before &= candidate_ids | kept | skipped  # une OVA qui relie deux saisons n'est pas une étape
+        # Une vraie série qui reprend des films les prolonge (Dragon Ball Super, après Kami to Kami et Fukkatsu no
+        # « F ») : gardée. Une version TV courte d'un film (Mugen Ressha-hen en 7 épisodes) reste un doublon.
+        extends = not anime.movie and (anime.episodes or 0) > SHORT_SERIES and alternatives <= movies
+        if (alternatives and not extends) or (before and before <= skipped):
+            skipped.add(anime.anilist_id)
+            dropped.append(anime)
+        else:
+            kept.add(anime.anilist_id)
+            steps.append(anime)
+    # OVA et épisodes spéciaux rencontrés (ils relient des saisons) : écartés eux aussi, pour que la vérification
+    # quotidienne ne les prenne pas chaque jour pour une suite inconnue.
+    dropped += [anime for m in media.values() if m.get("format") not in STEP_FORMATS and (anime := parse_anime(m))]
+    return steps[:MAX_UNIVERSE_STEPS], dropped
+
+
+def universe_order(anime: Anime) -> tuple:
+    """Ordre de sortie ; sans date, à la fin ; à égalité, par identifiant puis titre."""
+    return anime.released or (9999, 0, 0), anime.anilist_id or 0, anime.title
 
 
 class PresenceSources:
@@ -172,7 +205,9 @@ class PresenceSources:
         try:
             data = json.loads(self.cache_file.read_text(encoding="utf-8"))
             # Ancien cache, sans « movie » : un seul épisode y voulait dire « film ».
-            self.anime = [Anime(**{"movie": a.get("episodes") == 1, **a}) for a in data.get("anime", [])]
+            self.anime = [Anime(**{"movie": a.get("episodes") == 1, **a,
+                                   "released": tuple(a["released"]) if a.get("released") else None})
+                          for a in data.get("anime", [])]
             self.music = [Track(**t) for t in data.get("music", [])]
             # « top_games » : l'ancienne liste « games », toute la boutique Steam, est ignorée.
             self.games = [g for g in data.get("top_games", []) if isinstance(g, int)]
@@ -231,17 +266,64 @@ class PresenceSources:
     async def fetch_anime_by_ids(ids: list[int]) -> list[Anime]:
         """État actuel de ces séries sur AniList, même sorties du top (voir PresenceManager.check_anime). Une
         série introuvable, ou en pause sans date du prochain épisode, est absente de la liste. Lève SourceError."""
-        anime = []
         async with aiohttp.ClientSession(timeout=TIMEOUT) as session:
-            for start in range(0, len(ids), 50):
-                data = await get_json(session, "POST", ANILIST_URL,
-                                      json={"query": ANILIST_IDS_QUERY, "variables": {"ids": ids[start:start + 50]}})
-                try:
-                    media = data["data"]["Page"]["media"]
-                except (KeyError, TypeError):
-                    raise SourceError("réponse inattendue") from None
-                anime += [item for m in media if (item := parse_anime(m))]
-        return anime
+            return [item for m in await PresenceSources.fetch_media(session, ids) if (item := parse_anime(m))]
+
+    @staticmethod
+    async def fetch_media(session: aiohttp.ClientSession, ids: list[int]) -> list[dict]:
+        """Réponses brutes d'AniList pour ces animes, par lots de 50. Lève SourceError."""
+        media = []
+        for start in range(0, len(ids), 50):
+            data = await get_json(session, "POST", ANILIST_URL,
+                                  json={"query": ANILIST_IDS_QUERY, "variables": {"ids": ids[start:start + 50]}})
+            try:
+                media += [m for m in data["data"]["Page"]["media"] if isinstance(m, dict)]
+            except (KeyError, TypeError):
+                raise SourceError("réponse inattendue") from None
+        return media
+
+    @staticmethod
+    async def fetch_universe(start: int, kept: set[int] = frozenset(), skipped: set[int] = frozenset()
+                             ) -> tuple[list[Anime], list[Anime], set[int]]:
+        """Univers d'un anime : tout ce qui s'y rattache par les liens « suite » et « précédent », de proche en proche
+        (une requête par niveau), OVA comprises pour relier les saisons. Les animes déjà dans l'historique (kept : ses
+        étapes, skipped : ceux qu'il a écartés) ne sont pas relus.
+
+        Renvoie (étapes, écartés, étapes connues auxquelles il se rattache). Les étapes sont les séries et films sortis
+        (STEP_FORMATS), dans l'ordre de sortie ; sont écartés (voir universe_steps) les versions alternatives d'une étape
+        gardée, comme la version TV du film Mugen Ressha-hen (Kimetsu no Yaiba) ou Dragon Ball Kai, remontage de
+        Dragon Ball Z. Lève SourceError."""
+        media: dict[int, dict] = {}
+        linked: set[int] = set()
+        asked: set[int] = set()
+        frontier = [start]
+        async with aiohttp.ClientSession(timeout=TIMEOUT) as session:
+            for _ in range(MAX_UNIVERSE_REQUESTS):
+                frontier = [i for i in frontier if i not in asked][:MAX_UNIVERSE_MEDIA - len(media)]
+                if not frontier:
+                    break
+                asked.update(frontier)
+                following = []
+                for m in await PresenceSources.fetch_media(session, frontier):
+                    if not isinstance(m.get("id"), int) or m["id"] in media:
+                        continue
+                    media[m["id"]] = m
+                    for other in linked_ids(m):
+                        if other in kept:
+                            linked.add(other)
+                        elif other not in skipped and other not in media and other not in asked \
+                                and other not in following:
+                            following.append(other)
+                frontier = following
+        steps, dropped = universe_steps(media, kept, skipped)
+        return steps, dropped, linked
+
+    @staticmethod
+    async def fetch_links(ids: list[int]) -> set[int]:
+        """Animes reliés (suite, précédent) à ceux-ci, d'après AniList : une suite sortie depuis y apparaît. Lève
+        SourceError."""
+        async with aiohttp.ClientSession(timeout=TIMEOUT) as session:
+            return {other for m in await PresenceSources.fetch_media(session, ids) for other in linked_ids(m)}
 
     async def fetch_music(self, session: aiohttp.ClientSession) -> list[Track]:
         """Titres de toutes les playlists lisibles. Une playlist illisible (supprimée, numéro faux, panne) est
