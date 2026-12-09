@@ -70,9 +70,12 @@ NOTE_HEADER = re.compile(r"^[ \t]*[=＝]+", re.MULTILINE)
 # Réglage de la mémoire appliqué mais pas enregistré dans le registre (voir MemberRegistry.set_memory).
 NOT_SAVED = ("C'est fait, mais {setting} n'a pas pu être enregistrée, à cause d'une erreur du bot : elle "
              "serait perdue si le bot redémarrait avant qu'il puisse l'enregistrer. Préviens un administrateur.")
-# Lignes au plus dans un fichier : en ne gardant que l'essentiel, chacun tient sur une seule page de
-# « Supprimer des lignes » dans /memoire (25 boutons numérotés au plus, voir memory_views.NUMBERS_PER_PAGE).
-MAX_LINES = 25
+# Caractères au plus d'une ligne, sans sa date et avec les membres cités par leur nom d'utilisateur (comme Claude
+# l'écrit) : un seul fait par ligne. Seule la taille d'un fichier est limitée, pas son nombre de lignes : avec une
+# limite de 25 lignes, Claude entassait une quinzaine de faits sur une seule (une date pour des faits d'époques
+# différentes, une ligne impossible à corriger dans /memoire). Une ligne plus longue écrite avant reste, tant
+# qu'elle n'est pas modifiée.
+MAX_LINE_LENGTH = 150
 # Fiches jointes au plus à un message : un message qui mentionne 90 membres n'en joint pas 90.
 MAX_ATTACHED_NOTES = 5
 
@@ -375,6 +378,12 @@ class MemoryStore:
             # Lignes vides laissées par une suppression : retirées.
             after = "\n".join(line.rstrip() for line in after.splitlines() if line.strip())
             after = self._dated(after, before, written=text)
+            if long := self._too_long_line(after, before):
+                logger.info("Mémoire : %s refusé sur %s (%s) : ligne de %d caractères", action, name, label, len(long))
+                return ToolResult(
+                    f"Refusé : une ligne ferait {len(long)} caractères pour {MAX_LINE_LENGTH} au plus "
+                    f"(« {long[:60]}… »). Un seul fait par ligne : coupe-la en plusieurs lignes, ou résume-la en ne "
+                    f"gardant que l'essentiel.", is_error=True)
             if problem := self._too_big(name, after, before):
                 logger.info("Mémoire : %s refusé sur %s (%s) : %s", action, name, label, problem)
                 return ToolResult(
@@ -403,8 +412,7 @@ class MemoryStore:
             # vérifier ce qui y est écrit. Les fiches des membres, plus personnelles, ne sont pas recopiées.
             replaced = f" à la place de {old!r}" if action == "remplacer" else ""
             logger.info("Mémoire : texte écrit dans %s%s : %r", name, replaced, text)
-        return ToolResult(f"C'est fait. {name} : {len(after)}/{limit} caractères, "
-                          f"{len(after.splitlines())}/{MAX_LINES} lignes.")
+        return ToolResult(f"C'est fait. {name} : {len(after)}/{limit} caractères.")
 
     def limit(self, name: str) -> int:
         return self.server_limit if name == SERVER_FILE else self.member_limit
@@ -456,6 +464,10 @@ class MemoryStore:
                         "modifié. Recommence avec « Modifier une ligne ».")
             lines = [line for line in current.splitlines() if line.strip()]
             old = lines[index] if index < len(lines) else ""
+            # Une ligne écrite avant la limite peut être corrigée sans être raccourcie, mais pas allongée.
+            if self._line_length(new_line) > max(MAX_LINE_LENGTH, self._line_length(old)):
+                return (f"Une ligne fait au plus {MAX_LINE_LENGTH} caractères (un seul fait par ligne) : raccourcis-la, "
+                        f"ou ajoute le reste en nouvelle ligne. Rien n'a été modifié.")
             if new_line and not DATE_PREFIX.match(new_line) and (date := DATE_PREFIX.match(old.strip())):
                 new_line = f"{date.group(0).strip()} {new_line}"
             # Mot pour mot une autre ligne, à sa date près : elle n'est pas doublée (comme dans add_lines), la ligne
@@ -487,6 +499,9 @@ class MemoryStore:
         new_lines = [self._with_ids(line.strip()) for line in text.splitlines() if line.strip()]
         if not new_lines:
             return "Rien à ajouter."
+        if any(self._line_length(line) > MAX_LINE_LENGTH for line in new_lines):
+            return (f"Une ligne fait au plus {MAX_LINE_LENGTH} caractères (un seul fait par ligne) : coupe les plus "
+                    f"longues en plusieurs lignes. Rien n'a été ajouté.")
         async with self._lock:
             if member and not self.members.memory_enabled(member.group(1)):
                 return "La mémoire n'est pas activée : rien n'a été ajouté."
@@ -626,14 +641,25 @@ class MemoryStore:
         return datetime.now(self.timezone).strftime("%m/%Y")
 
     def _too_big(self, name: str, after: str, before: str) -> str | None:
-        """Pourquoi ce nouveau contenu dépasse la taille d'un fichier (caractères ou MAX_LINES lignes), ou
-        None. Un fichier qui avait déjà trop de lignes (écrit avant cette limite) peut garder les siennes."""
+        """Pourquoi ce nouveau contenu dépasse la taille d'un fichier, ou None."""
         limit = self.limit(name)
         if len(after) > limit:
             return f"{name} ferait {len(after)} caractères pour {limit} au plus."
-        count = len(after.splitlines())
-        if count > MAX_LINES and count > len(before.splitlines()):
-            return f"{name} ferait {count} lignes pour {MAX_LINES} au plus."
+        return None
+
+    def _line_length(self, line: str) -> int:
+        """Longueur d'une ligne comptée pour MAX_LINE_LENGTH : sans sa date, membres cités comme Claude les écrit."""
+        return len(self.with_usernames(undated(line)))
+
+    def _too_long_line(self, after: str, before: str) -> str | None:
+        """Texte (sans date) d'une ligne nouvelle ou modifiée de plus de MAX_LINE_LENGTH caractères, ou None. Les
+        lignes inchangées restent, même plus longues : écrites avant cette limite, elles sont raccourcies quand
+        Claude les modifie. La ligne des surnoms a ses propres limites (MAX_NICKNAMES, MAX_NICKNAME_LENGTH)."""
+        unchanged = {line.strip() for line in before.splitlines()}
+        for line in after.splitlines():
+            if (line.strip() not in unchanged and not NICKNAMES_LINE.match(undated(line))
+                    and self._line_length(line) > MAX_LINE_LENGTH):
+                return self.with_usernames(undated(line))
         return None
 
     @staticmethod
@@ -643,8 +669,12 @@ class MemoryStore:
         Rien n'est gardé de l'ancien texte : sur la demande d'un seul membre (« réécris la fiche d'Alice
         avec juste son surnom »), des mois de notes seraient perdues. Raccourcir un fichier plein de
         moitié reste possible ; effacer se fait avec /memoire ou /memoire-serveur. Sous MIN_REMOVED
-        caractères retirés, rien à protéger : une ligne peut être retirée d'une petite fiche."""
-        return len(after) * 2 < len(before) and len(before) - len(after) > MIN_REMOVED
+        caractères retirés, rien à protéger : une ligne peut être retirée d'une petite fiche.
+
+        Une ligne écrite avant MAX_LINE_LENGTH compte pour MAX_LINE_LENGTH caractères au plus : la résumer n'est pas
+        effacer des notes, et c'est la seule façon de la modifier (voir _too_long_line)."""
+        before_size = sum(min(len(line), MAX_LINE_LENGTH) + 1 for line in before.splitlines())
+        return len(after) * 2 < before_size and before_size - len(after) > MIN_REMOVED
 
     async def _save_manual(self, name: str, text: str, current: str) -> str | None:
         """Écrit (ou supprime, si text est vide) un fichier modifié avec /memoire, et retient la date de

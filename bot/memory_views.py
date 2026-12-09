@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 import discord
 
 from .members import MemberRegistry, display_name
-from .memory import (MAX_LINES, MAX_NICKNAME_LENGTH, MAX_NICKNAMES, NICKNAMES_LINE, NOT_SAVED, SELF_FILE,
+from .memory import (MAX_LINE_LENGTH, MAX_NICKNAME_LENGTH, MAX_NICKNAMES, NICKNAMES_LINE, NOT_SAVED, SELF_FILE,
                      SERVER_FILE, MemoryStore, undated)
 
 logger = logging.getLogger("chatbot.memory")
@@ -29,8 +29,7 @@ MAX_ITEMS = 40
 # d'expiration) tient dans la marge. Un fichier plus long s'affiche en plusieurs pages.
 PAGE_TEXT_MAX = 3300
 # « Supprimer des lignes » : un bouton numéroté par ligne, en rangées de 5. 25 boutons par page (5 rangées,
-# plus une pour les autres boutons) restent sous les 40 éléments ; une fiche de MAX_LINES lignes tient ainsi
-# sur une seule page.
+# plus une pour les autres boutons) restent sous les 40 éléments ; au-delà, les lignes vont sur plusieurs pages.
 NUMBERS_PER_ROW = 5
 NUMBERS_PER_PAGE = 25
 # Durée pendant laquelle les boutons répondent (ensuite, il suffit de relancer la commande).
@@ -163,8 +162,7 @@ class MemoryCard:
             pages, self.page = len(bounds), min(self.page, len(bounds) - 1)
             start, end = bounds[self.page]
             text = "\n".join(lines[start:end])
-            footer.insert(0, f"{len(content)}/{self.store.limit(self.target.file)} caractères, "
-                             f"{len(self.store.lines(self.target.file))}/{MAX_LINES} lignes")
+            footer.insert(0, f"{len(content)}/{self.store.limit(self.target.file)} caractères")
         body = f"### {title}\n{text}" + "".join(f"\n-# {line}" for line in footer)
         view.add_item(discord.ui.Container(discord.ui.TextDisplay(body), accent_colour=color))
         for row in self.buttons(content):
@@ -298,10 +296,12 @@ class MemoryCard:
 
         async def save(file: str, text: str, by: str) -> str | None:
             return await self.store.edit_line(file, index, text, by=by, expected=choice.original)
+        default = self.store.for_editing(line)
         await interaction.response.send_modal(TextModal(
             self, f"Modifier la ligne {index + 1}", "Texte de la ligne", save,
-            default=self.store.for_editing(line), placeholder="Vide : la ligne est supprimée.",
-            max_length=min(INPUT_MAX, self.store.limit(self.target.file)), done="C'est enregistré."))
+            default=default, placeholder="Vide : la ligne est supprimée.",
+            # Une ligne plus longue écrite avant la limite reste modifiable sans être raccourcie (voir edit_line).
+            max_length=min(INPUT_MAX, max(MAX_LINE_LENGTH, len(default))), done="C'est enregistré."))
 
     async def turn_choice_page(self, interaction: discord.Interaction, page: int) -> None:
         self._choice.page = page
@@ -323,8 +323,8 @@ class MemoryCard:
             title = "Ajouter au fichier général" if self.target.member_id is None else "Ajouter à ta fiche"
         await interaction.response.send_modal(TextModal(
             self, title, "Lignes à ajouter", self.store.add_lines,
-            placeholder=f"Une information par ligne, datée du mois automatiquement ({MAX_LINES} lignes au plus "
-                        f"dans le fichier).",
+            placeholder=f"Un seul fait par ligne ({MAX_LINE_LENGTH} caractères au plus), daté du mois "
+                        f"automatiquement.",
             max_length=min(INPUT_MAX, self.store.limit(self.target.file)), done="C'est ajouté."))
 
     async def ask_nicknames(self, interaction: discord.Interaction) -> None:

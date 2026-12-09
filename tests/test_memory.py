@@ -12,15 +12,17 @@ import discord
 
 from bot.members import MemberRegistry, with_username
 from bot.commands import memory_command
-from bot.memory_views import (ADMINS_NOTE, ERROR_MESSAGE, EXPIRED, MAX_ITEMS, MODAL_TIMEOUT, TEXT_MAX,
+from bot.memory_views import (ADMINS_NOTE, ERROR_MESSAGE, EXPIRED, MAX_ITEMS, MODAL_TIMEOUT, NUMBERS_PER_PAGE, TEXT_MAX,
                               MemoryCard, OwnerView, Target, TextModal, bot_target, member_target, reply_error)
 from bot import memory
-from bot.memory import (EDITS_FILE, MAX_ATTACHED_NOTES, MAX_LINES, MAX_NICKNAME_LENGTH, MAX_NICKNAMES,
+from bot.memory import (EDITS_FILE, MAX_ATTACHED_NOTES, MAX_LINE_LENGTH, MAX_NICKNAME_LENGTH, MAX_NICKNAMES,
                         SELF_FILE, SERVER_FILE, MemoryStore)
 
 MEMBER_ID = 111
 # Date que le bot met en tête des lignes notées pendant les tests (voir MemoryStore._dated).
 NOW = "[12/2026] "
+# Fiche pleine (2999 caractères pour 3000 au plus, voir MemoryTestCase) : plus rien n'y tient.
+FULL_FILE = "\n".join(f"ligne {i:02d} " + "x" * 90 for i in range(30))
 
 
 class MemoryTestCase(unittest.IsolatedAsyncioTestCase):
@@ -746,17 +748,17 @@ class DeleteLinesTest(MemoryTestCase):
         self.assertIn(f"**1.** {line}", texts(await self.open(card)))
 
     async def test_full_file_on_one_screen(self):
-        # Fiche pleine (MAX_LINES lignes, 3000 caractères), tout coché : un seul écran, dans les limites de Discord.
-        lines = [f"{i:02d} " + "x" * (3000 // MAX_LINES - 4) for i in range(MAX_LINES)]
+        # Une page de lignes (fiche pleine de 3000 caractères), tout coché : un seul écran, dans les limites de Discord.
+        lines = [f"{i:02d} " + "x" * (3000 // NUMBERS_PER_PAGE - 4) for i in range(NUMBERS_PER_PAGE)]
         self.write(self.FICHE, "\n".join(lines))
         card = self.card()
         self.assertWithinDiscordLimits(card.view(note="x" * 300))
         view = await self.open(card)
-        self.assertEqual(len(number_buttons(view)), MAX_LINES)
+        self.assertEqual(len(number_buttons(view)), NUMBERS_PER_PAGE)
         self.assertNotIn("▶", labels(view))
-        for number in range(1, MAX_LINES + 1):
+        for number in range(1, NUMBERS_PER_PAGE + 1):
             await click(card, str(number))
-        self.assertIn(f"Supprimer {MAX_LINES} lignes", labels(card._view))
+        self.assertIn(f"Supprimer {NUMBERS_PER_PAGE} lignes", labels(card._view))
         self.assertWithinDiscordLimits(card._view)
 
     async def test_long_server_file_in_pages(self):
@@ -827,9 +829,9 @@ class DeleteLinesTest(MemoryTestCase):
         await self.card().choose_lines(interaction)
         self.assertIn("vide", note(interaction.response.edit_message))
 
-    async def test_footer_counts_lines(self):
+    async def test_footer_counts_characters(self):
         self.write(self.FICHE, "habite à Lyon\njoue à Zelda")
-        self.assertIn(f"2/{MAX_LINES} lignes", texts(self.card().view()))
+        self.assertIn("26/3000 caractères", texts(self.card().view()))
 
 
 class EditLineTest(MemoryTestCase):
@@ -1030,16 +1032,16 @@ class AddLinesTest(MemoryTestCase):
         self.assertEqual(note(interaction.edit_original_response), "C'est ajouté.")
         self.assertTrue(any("barbecue en juin" in line for line in logs.output))
 
-    async def test_line_limit(self):
-        self.write(SERVER_FILE, "\n".join(f"ligne {i}" for i in range(MAX_LINES)))
+    async def test_long_line_refused(self):
+        self.write(SERVER_FILE, "soirée jeux le vendredi")
         window = await self.window()
-        window.input._value = "une de trop"
+        window.input._value = "tournoi en mai\n" + "y" * (MAX_LINE_LENGTH + 1)
         interaction = interaction_mock(done=True)
         await window.on_submit(interaction)
         message = interaction.followup.send.call_args
-        self.assertIn(f"{MAX_LINES} au plus", message.args[0])
-        self.assertIn(b"une de trop", message.kwargs["file"].fp.getvalue())
-        self.assertNotIn("une de trop", self.server_file())
+        self.assertIn(f"au plus {MAX_LINE_LENGTH} caractères", message.args[0])
+        self.assertIn(b"tournoi en mai", message.kwargs["file"].fp.getvalue())
+        self.assertEqual(self.server_file(), "soirée jeux le vendredi")  # rien n'est ajouté, même la ligne courte
 
     async def test_username_written_as_id(self):
         # Ligne enregistrée comme Claude l'écrirait (voir _with_ids) : sinon, Claude, qui recopie
@@ -1104,7 +1106,7 @@ class MemberAddLinesTest(MemoryTestCase):
         self.assertEqual(self.store.read(self.FICHE), "")
 
     async def test_full_file_message_for_member(self):
-        self.write(self.FICHE, "\n".join(f"ligne {i}" for i in range(MAX_LINES)))
+        self.write(self.FICHE, FULL_FILE)
         error = await self.store.add_lines(self.FICHE, "une de trop", by="bob")
         self.assertIn("Ta fiche serait trop longue", error)
         self.assertNotIn("membres/", error)
@@ -1144,7 +1146,7 @@ class NicknamesWindowTest(MemoryTestCase):
         self.assertEqual(self.store.read(self.FICHE), "")
 
     async def test_full_file_message_for_member(self):
-        self.write(self.FICHE, "\n".join(f"ligne {i}" for i in range(MAX_LINES)))
+        self.write(self.FICHE, FULL_FILE)
         error = await self.store.set_nicknames(MEMBER_ID, "Bobby", by="bob")
         self.assertIn("Ta fiche est pleine", error)
         self.assertNotIn("membres/", error)
@@ -1256,25 +1258,69 @@ class NotEnabledWriteTest(MemoryTestCase):
         self.assertFalse((self.root / "memories" / "membres" / "333.md").exists())
 
 
-class LineLimitTest(MemoryTestCase):
-    """Claude ne garde que l'essentiel : MAX_LINES lignes au plus dans un fichier."""
+class LineLengthTest(MemoryTestCase):
+    """Un seul fait par ligne : une ligne nouvelle ou modifiée fait MAX_LINE_LENGTH caractères au plus. Le nombre de
+    lignes, lui, n'est plus limité : avec 25 lignes au plus, Rika entassait une quinzaine de faits sur une seule."""
 
     FICHE = f"membres/{MEMBER_ID}.md"
+    LONG = "joue à FGO : " + ", ".join(f"servant {i} niveau 120" for i in range(10))
+    OTHERS = "\n".join(f"fait numéro {i} sur Bob" for i in range(12))
 
-    async def test_tool_refuses_extra_line(self):
-        self.write(self.FICHE, "\n".join(f"ligne {i}" for i in range(MAX_LINES)))
-        result = await self.tool(expect_error=True, fichier=self.FICHE, texte="une de trop")
-        self.assertIn(f"{MAX_LINES} au plus", result.content)
+    async def test_tool_refuses_long_line(self):
+        self.assertGreater(len(self.LONG), MAX_LINE_LENGTH)
+        result = await self.tool(expect_error=True, fichier=self.FICHE, texte=self.LONG)
+        self.assertIn(f"pour {MAX_LINE_LENGTH} au plus", result.content)
+        self.assertIn("Un seul fait par ligne", result.content)
+        self.assertEqual(self.store.read(self.FICHE), "")
 
-    async def test_old_long_file_can_be_updated(self):
-        # Écrite avant la limite : Claude peut y remplacer une ligne, sans en ajouter.
-        self.write(self.FICHE, "\n".join(f"ligne {i}" for i in range(MAX_LINES + 5)))
-        await self.tool(commande="remplacer", fichier=self.FICHE, ancien="ligne 3", texte="ligne trois")
-        self.assertIn("ligne trois", self.store.read(self.FICHE))
+    async def test_date_and_mention_not_counted(self):
+        # La date mise par le bot et « <@222> » (que Claude écrit « @alice ») ne comptent pas.
+        await self.members.see(222, "alice", "Alice")
+        source = " (d'après @alice)"
+        await self.tool(fichier=self.FICHE, texte="x" * (MAX_LINE_LENGTH - len(source)) + source)
+        self.assertTrue(self.store.read(self.FICHE).startswith(NOW + "x"))
 
-    async def test_count_given_to_claude(self):
+    async def test_old_long_line_kept_until_modified(self):
+        # Écrite avant la limite, elle reste quand Claude touche aux autres lignes ; la modifier oblige à la résumer.
+        self.write(self.FICHE, f"{self.LONG}\n{self.OTHERS}")
+        await self.tool(fichier=self.FICHE, texte="habite à Lyon")
+        await self.tool(commande="remplacer", fichier=self.FICHE, ancien="habite à Lyon", texte="habite à Villeurbanne")
+        await self.tool(expect_error=True, commande="remplacer", fichier=self.FICHE, ancien="servant 3 niveau 120",
+                        texte="servant 3 niveau 121")
+        await self.tool(commande="remplacer", fichier=self.FICHE, ancien=self.LONG, texte="fan de FGO, full F2P")
+        self.assertEqual(self.store.read(self.FICHE),
+                         f"{NOW}fan de FGO, full F2P\n{self.OTHERS}\n{NOW}habite à Villeurbanne")
+
+    async def test_old_long_line_summarized_in_small_file(self):
+        # Fiche presque toute dans une vieille ligne trop longue : la modifier est refusé, la résumer doit passer.
+        self.write(self.FICHE, f"{self.LONG}\nhabite à Lyon")
+        await self.tool(commande="remplacer", fichier=self.FICHE, ancien=self.LONG, texte="fan de FGO")
+        self.assertEqual(self.store.read(self.FICHE), f"{NOW}fan de FGO\nhabite à Lyon")
+        # Le reste de la protection tient : des notes normales ne s'effacent pas d'un coup.
+        self.write(self.FICHE, self.OTHERS)
+        await self.tool(expect_error=True, commande="reecrire", fichier=self.FICHE, texte="fait numéro 1 sur Bob")
+
+    async def test_long_nicknames_line_accepted(self):
+        nicknames = "Surnoms : " + ", ".join(f"{i}" * MAX_NICKNAME_LENGTH for i in range(MAX_NICKNAMES))
+        self.assertGreater(len(nicknames), MAX_LINE_LENGTH)
+        await self.tool(fichier=self.FICHE, texte=nicknames)
+        self.assertEqual(len(self.store.nicknames(MEMBER_ID)), MAX_NICKNAMES)
+
+    async def test_no_limit_on_number_of_lines(self):
+        self.write(self.FICHE, "\n".join(f"fait {i}" for i in range(40)))
         result = await self.tool(fichier=self.FICHE, texte="habite à Lyon")
-        self.assertIn(f"1/{MAX_LINES} lignes", result.content)
+        self.assertEqual(len(self.store.lines(self.FICHE)), 41)
+        self.assertIn("/3000 caractères.", result.content)  # seule la taille est donnée à Claude
+
+    async def test_manual_edit_of_old_long_line(self):
+        # Le membre corrige une faute dans une ligne écrite avant la limite : permis, sans l'allonger.
+        self.write(self.FICHE, self.LONG)
+        shorter = self.LONG.replace("niveau", "niv.")
+        self.assertIsNone(await self.store.edit_line(self.FICHE, 0, shorter, by="bob", expected=self.LONG))
+        error = await self.store.edit_line(self.FICHE, 0, shorter + " et plus", by="bob", expected=shorter)
+        self.assertIn(f"au plus {MAX_LINE_LENGTH} caractères", error)
+        self.assertEqual(self.store.read(self.FICHE), shorter)
+        self.assertIn("au plus", await self.store.add_lines(self.FICHE, "x" * (MAX_LINE_LENGTH + 1), by="bob"))
 
 
 class ExpiryAndErrorsTest(MemoryTestCase):
@@ -1641,13 +1687,13 @@ class AdminAccessTest(MemoryTestCase):
         self.assertEqual(self.footer(own), [shared, ADMINS_NOTE])  # fiche vide
         self.assertIn("en supprimer des lignes ou l'effacer", ADMINS_NOTE)  # tout ce qu'ils peuvent faire
         self.write(f"membres/{MEMBER_ID}.md", "habite à Lyon")
-        self.assertEqual(self.footer(own), [f"13/3000 caractères, 1/{MAX_LINES} lignes", shared, ADMINS_NOTE])
+        self.assertEqual(self.footer(own), ["13/3000 caractères", shared, ADMINS_NOTE])
 
     async def test_other_files_without_note(self):
         await self.members.see(222, "alice", "Alice")
         await self.members.set_memory(222, True)
         self.write("membres/222.md", "habite à Rome")
-        self.assertEqual(self.footer(Target("membres/222.md", 222, "Alice")), [f"13/3000 caractères, 1/{MAX_LINES} lignes"])
+        self.assertEqual(self.footer(Target("membres/222.md", 222, "Alice")), ["13/3000 caractères"])
         self.assertEqual(self.footer(Target(SERVER_FILE, None)), [])
 
     async def open_file(self, user_id: int, target_id: int) -> list[str]:

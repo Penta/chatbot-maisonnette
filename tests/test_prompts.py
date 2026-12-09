@@ -14,7 +14,7 @@ class PromptsTest(unittest.TestCase):
     def test_memory_note_formats(self):
         # Une accolade de trop ou un champ oublié ferait planter chaque message avec MEMORY=on.
         note = MEMBER_MEMORY_NOTE.format(member_limit=3000, server_limit=5000, max_nicknames=5, max_nickname_length=32,
-                                         max_lines=25, undated_before="12/2026")
+                                         max_line_length=150, undated_before="12/2026")
         self.assertNotIn("{", note)
         self.assertIn("tu peux parler à chacun de ce que tu sais sur les autres", note)
         # Rika plaçait un élément de la fiche à chaque message : les notes l'aident à comprendre, sans plus.
@@ -30,6 +30,11 @@ class PromptsTest(unittest.TestCase):
         self.assertIn("Le bot date chaque ligne nouvelle ou modifiée", note)
         self.assertIn("une ligne sans date est d'avant 12/2026", note)
         self.assertIn("« [avant 12/2026] » pour une ligne sans date", note)
+        # Un fait par ligne, l'essentiel seulement, et pas de date écrite par Rika en plus de celle du bot.
+        self.assertIn("un seul fait par ligne (150 caractères au plus)", note)
+        self.assertIn("Ne retiens que ce qu'un ami retiendrait", note)
+        self.assertIn("N'écris donc jamais toi-même quand tu notes", note)
+        self.assertNotIn("lignes chacun", note)  # plus de nombre de lignes limité
 
     def test_presence_note_is_not_a_topic(self):
         # Rika casait son anime ou son jeu du moment dans presque chaque réponse : le statut l'aide à savoir ce

@@ -14,7 +14,7 @@ from .config import Settings
 from .emojis import DISCORD_EMOJI, SHORT_EMOJI
 from .errors import UserFacingError
 from .media import ImageData, user_content
-from .memory import (MAX_LINES, MAX_NICKNAME_LENGTH, MAX_NICKNAMES, MEMORY_TOOL, UNDATED_BEFORE, MemoryStore,
+from .memory import (MAX_LINE_LENGTH, MAX_NICKNAME_LENGTH, MAX_NICKNAMES, MEMORY_TOOL, UNDATED_BEFORE, MemoryStore,
                      ToolResult)
 from .models import cache_read_ratio, thinking_off
 from .own_messages import MAX_MESSAGE_ACTIONS, OWN_MESSAGES_TOOL, OwnMessages
@@ -173,7 +173,7 @@ class ClaudeClient:
                                                 server_limit=self.memory.server_limit,
                                                 max_nicknames=MAX_NICKNAMES,
                                                 max_nickname_length=MAX_NICKNAME_LENGTH,
-                                                max_lines=MAX_LINES, undated_before=UNDATED_BEFORE)
+                                                max_line_length=MAX_LINE_LENGTH, undated_before=UNDATED_BEFORE)
         if self.settings.web_search or self.memory or own_messages:
             system += TOOL_NOTE
         if self.settings.presence:
