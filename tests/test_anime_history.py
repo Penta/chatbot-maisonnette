@@ -215,10 +215,12 @@ class SummaryTest(unittest.TestCase):
         self.history.watched(anime.title, last, day)
 
     def test_nothing_watched_yet(self):
-        # Juste après le déploiement : elle ne doit pas en conclure qu'elle n'a jamais rien regardé.
-        self.assertEqual(self.history.summary([]).content,
-                         "Aucun anime noté pour l'instant. Ton historique n'est tenu que depuis décembre 2026 : ce "
-                         "que tu as regardé avant n'y figure pas.")
+        # Juste après le déploiement : elle ne doit ni en conclure qu'elle n'a jamais rien regardé, ni s'inventer une
+        # progression pour combler le vide ; ses goûts en général restent libres.
+        text = self.history.summary([]).content
+        self.assertEqual(text, "Aucun anime suivi pour l'instant : ton suivi a commencé en décembre 2026. N'invente ni "
+                               "série en cours ni numéro d'épisode ; tu peux parler de tes goûts en anime en général.")
+        self.assertNotIn("n'y figure pas", text)
 
     def test_series_by_state_most_recent_first(self):
         self.watch(ONE_PIECE, 142, date(2026, 12, 9))
@@ -230,8 +232,7 @@ class SummaryTest(unittest.TestCase):
         self.history.start(NARUTO)  # commencé, premier épisode coupé
         text = self.history.summary([ONE_PIECE, FRIEREN], watching=("One Piece", 143)).content
         self.assertEqual(text.split("\n\n"), [
-            "Tes vrais visionnages. Ton historique n'est tenu que depuis décembre 2026 : ce que tu as regardé avant "
-            "n'y figure pas.",
+            "Tes vrais visionnages, suivis depuis décembre 2026. N'invente ni autre série en cours ni numéro d'épisode.",
             "Séries en cours :\n"
             "- One Piece : vu jusqu'à l'épisode 142 sur 1100, le 09/12/2026, en cours de diffusion ; "
             "en ce moment, tu regardes l'épisode 143\n"

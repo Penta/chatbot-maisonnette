@@ -33,7 +33,7 @@ DEFAULT_EPISODES = 12  # épisodes disponibles quand AniList ne le précise pas
 CONTINUE_CHANCE = 2 / 3  # chances de continuer une série en cours plutôt que d'en commencer une
 MAX_IN_PROGRESS = 3  # séries en cours au plus : au-delà, il en finit une avant d'en commencer une autre
 LONG_SERIES = 60  # épisodes au-delà desquels une série est longue : une seule en cours à la fois
-HISTORY_SINCE = "décembre 2026"  # arrivée de cet historique : ce qui a été regardé avant n'y est pas
+HISTORY_SINCE = "décembre 2026"  # arrivée de cet historique : aucun suivi précis avant
 SHOWN_FINISHED = 10  # séries terminées données par l'outil « mes_animes », les plus récentes
 
 # Outil de Claude : où il en est de ses séries. Consulté seulement quand on lui en parle : dans le prompt, la liste
@@ -204,12 +204,15 @@ class AnimeHistory:
         if finished:
             parts.append(f"Terminés (les {SHOWN_FINISHED} plus récents au plus) :\n"
                          + "\n".join(finished[:SHOWN_FINISHED]))
-        # Sans cette précision, un historique encore vide (juste après sa création) lui faisait dire qu'elle n'avait
-        # jamais rien regardé, alors que la conversation la montre regarder des animes depuis des mois.
-        since = f"Ton historique n'est tenu que depuis {HISTORY_SINCE} : ce que tu as regardé avant n'y figure pas."
+        # La date dit pourquoi la liste est courte au début : sans elle, un historique encore vide lui faisait dire
+        # qu'elle n'avait jamais rien regardé. « Ce que tu as regardé avant n'y figure pas » lui laissait au contraire
+        # un trou à combler : elle pourrait s'inventer une progression (« épisode 300 de One Piece »). Seuls ses goûts
+        # en général restent libres.
         if not parts:
-            return ToolResult(f"Aucun anime noté pour l'instant. {since}")
-        return ToolResult(f"Tes vrais visionnages. {since}\n\n" + "\n\n".join(parts))
+            return ToolResult(f"Aucun anime suivi pour l'instant : ton suivi a commencé en {HISTORY_SINCE}. N'invente "
+                              "ni série en cours ni numéro d'épisode ; tu peux parler de tes goûts en anime en général.")
+        return ToolResult(f"Tes vrais visionnages, suivis depuis {HISTORY_SINCE}. N'invente ni autre série en cours ni "
+                          "numéro d'épisode.\n\n" + "\n\n".join(parts))
 
     def save(self) -> None:
         try:
