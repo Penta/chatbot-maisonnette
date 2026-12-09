@@ -18,16 +18,20 @@ ANILIST_URL = "https://graphql.anilist.co"
 ANILIST_FIELDS = ("id title { romaji } format status episodes duration nextAiringEpisode { episode } "
                   "startDate { year month day } "
                   "relations { edges { relationType node { id format startDate { year month day } } } }")
-# Formats des étapes d'un univers, regardées dans l'ordre de sortie (voir fetch_universe) : séries et films, comme
-# celui de Kimetsu no Yaiba entre deux saisons. Les OVA et épisodes spéciaux, souvent des histoires annexes, ne sont
-# pas regardés, mais relient les saisons entre elles (Tensura : saison 1, OVA, saison 2).
-STEP_FORMATS = ("TV", "TV_SHORT", "ONA", "MOVIE")
+# Formats des étapes d'un univers, regardées dans l'ordre de sortie (voir fetch_universe) : séries et films (comme
+# celui de Kimetsu no Yaiba entre deux saisons), OVA et épisodes spéciaux. Reliés comme « suite » ou « précédent », ils
+# sont sur la trame : Zoku Owarimonogatari est une OVA, la fin de Shingeki no Kyojin (The Final Season - Kanketsu-hen)
+# deux épisodes spéciaux. Une histoire annexe ou un récap est relié autrement, et n'est pas suivi (voir
+# UNIVERSE_RELATIONS et universe_steps). Seuls les clips musicaux ne sont pas regardés.
+STEP_FORMATS = ("TV", "TV_SHORT", "ONA", "OVA", "SPECIAL", "MOVIE")
 # Liens qui font un univers : la trame principale. Les spin-offs, histoires annexes, parodies ou récaps (« SIDE_STORY »,
 # « SPIN_OFF », « SUMMARY »…) n'en font pas partie : Detective Conan ou Fate entraîneraient sinon des dizaines d'entrées.
 UNIVERSE_RELATIONS = ("PREQUEL", "SEQUEL")
-MAX_UNIVERSE_MEDIA = 60  # animes lus au plus pour un univers, OVA comprises
+MAX_UNIVERSE_MEDIA = 60  # animes lus au plus pour un univers
 MAX_UNIVERSE_STEPS = 30  # étapes gardées au plus, les premières sorties
-MAX_UNIVERSE_REQUESTS = 10  # requêtes au plus pour découvrir un univers (une par « niveau » de suites)
+# Requêtes au plus pour découvrir un univers, une par « niveau » de suites : Monogatari en demande 9. Une de plus que
+# la limite d'AniList (30 par minute) fait passer au secours (voir PresenceManager.choose_anime).
+MAX_UNIVERSE_REQUESTS = 20
 SHORT_SERIES = 13  # épisodes au plus d'une version TV d'un film, écartée comme doublon (voir universe_steps)
 ANILIST_QUERY = """
 query ($page: Int) {
@@ -168,7 +172,7 @@ def universe_steps(media: dict[int, dict], kept: set[int] = frozenset(), skipped
                  and isinstance(edge.get("node"), dict) and isinstance(edge["node"].get("id"), int)]
         alternatives = {edge["node"]["id"] for edge in edges if edge.get("relationType") == "ALTERNATIVE"} & kept
         before = {edge["node"]["id"] for edge in edges if edge.get("relationType") == "PREQUEL"}
-        before &= candidate_ids | kept | skipped  # une OVA qui relie deux saisons n'est pas une étape
+        before &= candidate_ids | kept | skipped  # un clip qui relie deux saisons n'est pas une étape
         # Une vraie série qui reprend des films les prolonge (Dragon Ball Super, après Kami to Kami et Fukkatsu no
         # « F ») : gardée. Une version TV courte d'un film (Mugen Ressha-hen en 7 épisodes) reste un doublon.
         extends = not anime.movie and (anime.episodes or 0) > SHORT_SERIES and alternatives <= movies
@@ -178,8 +182,8 @@ def universe_steps(media: dict[int, dict], kept: set[int] = frozenset(), skipped
         else:
             kept.add(anime.anilist_id)
             steps.append(anime)
-    # OVA et épisodes spéciaux rencontrés (ils relient des saisons) : écartés eux aussi, pour que la vérification
-    # quotidienne ne les prenne pas chaque jour pour une suite inconnue.
+    # Clips rencontrés (ils peuvent relier des saisons) : écartés eux aussi, pour que la vérification quotidienne ne
+    # les prenne pas chaque jour pour une suite inconnue.
     dropped += [anime for m in media.values() if m.get("format") not in STEP_FORMATS and (anime := parse_anime(m))]
     return steps[:MAX_UNIVERSE_STEPS], dropped
 
@@ -286,7 +290,8 @@ class PresenceSources:
     async def fetch_universe(start: int, kept: set[int] = frozenset(), skipped: set[int] = frozenset()
                              ) -> tuple[list[Anime], list[Anime], set[int]]:
         """Univers d'un anime : tout ce qui s'y rattache par les liens « suite » et « précédent », de proche en proche
-        (une requête par niveau), OVA comprises pour relier les saisons. Les animes déjà dans l'historique (kept : ses
+        (une requête par niveau). Les animes déjà dans l'historique
+        (kept : ses
         étapes, skipped : ceux qu'il a écartés) ne sont pas relus.
 
         Renvoie (étapes, écartés, étapes connues auxquelles il se rattache). Les étapes sont les séries et films sortis

@@ -130,7 +130,7 @@ class ChooseTest(HistoryTestCase):
 
 class UniverseTest(HistoryTestCase):
     def test_skipped_animes_are_not_steps_nor_drawn_again(self):
-        # Version alternative écartée (la version TV du film), OVA tirée du top : plus jamais tirées.
+        # Version alternative écartée (la version TV du film), clip musical tiré du top : plus jamais tirés.
         recut = Anime("Kimetsu no Yaiba: Mugen Ressha-hen (TV)", 7, 24, anilist_id=129874, released=(2021, 10, 10))
         self.history.add_universe(KIMETSU, [recut])
         self.assertEqual(self.history.universes(), {SEASON_1.title: [s.title for s in KIMETSU]})

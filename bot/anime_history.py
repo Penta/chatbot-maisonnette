@@ -10,7 +10,8 @@ fini reprend quand une suite sort. Un épisode ne compte comme vu que s'il est a
 PresenceManager._step) : après un /skip ou la nuit, il est repris.
 
 Gardé dans anime_history.json : une entrée par étape (titre → infos, épisodes vus, univers), et une entrée « écartée »
-pour ce qui ne se regarde pas (version alternative d'une étape, OVA tirée du top), pour ne pas la tirer de nouveau. Les
+pour ce qui ne se regarde pas (version alternative d'une étape, clip musical tiré du top), pour ne pas le tirer de
+nouveau. Les
 séries en diffusion sorties du top, les univers qu'AniList n'a pas pu décrire au tirage et la dernière étape de chaque
 univers sont revus chaque jour (voir PresenceManager.check_anime). Claude consulte le tout avec l'outil « mes_animes »
 (voir summary) quand on lui demande où il en est.

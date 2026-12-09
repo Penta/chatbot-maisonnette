@@ -359,13 +359,28 @@ class UniverseTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(steps, ["Fate/stay night", "Fate/Zero", "Fate/Zero 2nd Season"])
         self.assertEqual(dropped, ["UBW", "UBW 2nd Season"])
 
-    async def test_ova_links_seasons_without_being_watched(self):
-        # Tensura : la saison 1 mène à une OVA, qui mène à la saison 2. L'OVA est écartée : retenue comme telle, la
-        # vérification quotidienne ne la prend pas chaque jour pour une suite inconnue.
+    async def test_ova_on_the_main_story_watched(self):
+        # Zoku Owarimonogatari : une OVA reliée comme suite est sur la trame, regardée à son tour de sortie.
         steps, dropped, _ = await self.universe(
             2, media(1, "S1", "TV", 2018, ("SEQUEL", 5)), media(5, "OVA", "OVA", 2019, ("PREQUEL", 1), ("SEQUEL", 2)),
             media(2, "S2", "TV", 2021, ("PREQUEL", 5)))
-        self.assertEqual((steps, dropped), (["S1", "S2"], ["OVA"]))
+        self.assertEqual((steps, dropped), (["S1", "OVA", "S2"], []))
+
+    async def test_special_ending_watched(self):
+        # Shingeki no Kyojin : sa fin, The Final Season - Kanketsu-hen, est un épisode spécial relié comme suite.
+        steps, _, _ = await self.universe(
+            1, media(1, "The Final Season Part 2", "TV", 2022, ("SEQUEL", 2)),
+            media(2, "Kanketsu-hen", "SPECIAL", 2023, ("PREQUEL", 1), episodes=2))
+        self.assertEqual(steps, ["The Final Season Part 2", "Kanketsu-hen"])
+
+    async def test_music_video_links_seasons_without_being_watched(self):
+        # Un clip musical relie parfois deux saisons sans être regardé. Écarté : retenu comme tel, la vérification
+        # quotidienne ne le prend pas chaque jour pour une suite inconnue.
+        steps, dropped, _ = await self.universe(
+            2, media(1, "S1", "TV", 2018, ("SEQUEL", 5)),
+            media(5, "Clip", "MUSIC", 2019, ("PREQUEL", 1), ("SEQUEL", 2), episodes=1),
+            media(2, "S2", "TV", 2021, ("PREQUEL", 5)))
+        self.assertEqual((steps, dropped), (["S1", "S2"], ["Clip"]))
 
     async def test_prequel_released_later_does_not_block(self):
         # Jujutsu Kaisen 0 (2021) raconte l'avant de la saison 1 (2020) : regardé à son tour de sortie.
@@ -470,14 +485,14 @@ class DrawAnimeTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((program[0].title, program[0].episode), ("Saison 3", 1))
         self.assertEqual(self.manager.anime_history.to_discover(), [3])
 
-    async def test_ova_drawn_skipped_and_universe_started(self):
-        # Une OVA du top n'est pas une étape : son univers commence, et elle n'est plus tirée.
+    async def test_music_video_drawn_skipped_and_universe_started(self):
+        # Un clip musical du top n'est pas une étape : son univers commence, et il n'est plus tiré.
         season = Anime("Saison 1", 12, 24, anilist_id=1, released=(2018, 1, 1))
         fetch = mock.AsyncMock(return_value=([season], [], set()))
         with mock.patch.object(PresenceSources, "fetch_universe", fetch):
-            program = await self.draw(Anime("OVA", 2, 24, anilist_id=5))
+            program = await self.draw(Anime("Clip", 1, 4, anilist_id=5))
         self.assertEqual(program[0].title, "Saison 1")
-        self.assertTrue(self.manager.anime_history.series["OVA"]["skip"])
+        self.assertTrue(self.manager.anime_history.series["Clip"]["skip"])
 
     async def test_series_with_one_aired_episode_keeps_its_number(self):
         self.assertEqual(await self.draw(Anime("Nouvelle saison", 1, 24, airing=True)),
