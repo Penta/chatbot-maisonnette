@@ -158,8 +158,9 @@ def universe_steps(media: dict[int, dict], kept: set[int] = frozenset(), skipped
     toutes les étapes précédentes sont écartées (Unlimited Blade Works 2nd Season, après la version alternative
     écartée). Pour Fate, une seule version de l'histoire est donc regardée, la première sortie. Exception : une série
     de plus de SHORT_SERIES épisodes qui reprend seulement des films est gardée, elle les prolonge (Dragon Ball Super,
-    après les films Kami to Kami et Fukkatsu no « F »). kept et skipped :
-    étapes déjà gardées ou écartées de l'historique, pour un univers qui s'agrandit."""
+    après les films Kami to Kami et Fukkatsu no « F »). Écartée aussi, une étape tirée d'une étape gardée (lien
+    « PARENT » : films de montage, récaps), sans entraîner ce qui la suit. kept et skipped : étapes déjà gardées ou
+    écartées de l'historique, pour un univers qui s'agrandit."""
     candidates = sorted(((anime, m) for m in media.values()
                          if m.get("format") in STEP_FORMATS and (anime := parse_anime(m))),
                         key=lambda item: universe_order(item[0]))
@@ -176,7 +177,14 @@ def universe_steps(media: dict[int, dict], kept: set[int] = frozenset(), skipped
         # Une vraie série qui reprend des films les prolonge (Dragon Ball Super, après Kami to Kami et Fukkatsu no
         # « F ») : gardée. Une version TV courte d'un film (Mugen Ressha-hen en 7 épisodes) reste un doublon.
         extends = not anime.movie and (anime.episodes or 0) > SHORT_SERIES and alternatives <= movies
-        if (alternatives and not extends) or (before and before <= skipped):
+        # Tiré d'une étape gardée (lien « PARENT ») sans en suivre une déjà gardée : films de montage de Gundam
+        # (1981-82), récap. Écarté, mais « couvert » par l'étape d'origine : ce qui le suit (Z Gundam, après le film
+        # III) reste une vraie suite. AniList met aussi « PARENT » sur un vrai film nouveau, comme Kara no Kyoukai:
+        # Mirai Fukuin ; lui suit une étape gardée (Shuushou), sortie avant : il est gardé.
+        derived = {edge["node"]["id"] for edge in edges if edge.get("relationType") == "PARENT"} & kept
+        if derived and not before & kept:
+            dropped.append(anime)
+        elif (alternatives and not extends) or (before and before <= skipped):
             skipped.add(anime.anilist_id)
             dropped.append(anime)
         else:

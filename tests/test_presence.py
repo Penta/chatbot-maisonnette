@@ -347,6 +347,28 @@ class UniverseTest(unittest.IsolatedAsyncioTestCase):
             media(4, "Broly", "MOVIE", 2018, ("PREQUEL", 3), episodes=1))
         self.assertEqual((steps, dropped), (["Kami to Kami", "Fukkatsu no F", "Dragon Ball Super", "Broly"], []))
 
+    async def test_compilation_films_skipped_without_their_sequel(self):
+        # Gundam (liens réels d'AniList) : les films de montage I à III (1981-82) sont tirés de la série de 1979
+        # (« PARENT »). Écartés, mais Z Gundam, qui suit le film III, reste une vraie suite.
+        steps, dropped, _ = await self.universe(
+            80,
+            media(80, "Gundam", "TV", 1979, ("SEQUEL", 81), episodes=43),
+            media(81, "Gundam I", "MOVIE", 1981, ("PARENT", 80), ("SEQUEL", 82), episodes=1),
+            media(82, "Gundam II", "MOVIE", 1981, ("PARENT", 80), ("PREQUEL", 81), ("SEQUEL", 83), episodes=1),
+            media(83, "Gundam III", "MOVIE", 1982, ("PARENT", 80), ("PREQUEL", 82), ("SEQUEL", 85), episodes=1),
+            media(85, "Z Gundam", "TV", 1985, ("PREQUEL", 83), episodes=50))
+        self.assertEqual(steps, ["Gundam", "Z Gundam"])
+        self.assertEqual(dropped, ["Gundam I", "Gundam II", "Gundam III"])
+
+    async def test_new_film_after_a_kept_step_kept_despite_its_parent(self):
+        # Kara no Kyoukai: Mirai Fukuin (liens réels) : « PARENT » du film 7, mais suite de Shuushou, déjà gardé.
+        steps, _, _ = await self.universe(
+            7,
+            media(7, "Satsujin Kousatsu (Kou)", "MOVIE", 2009, ("SEQUEL", 8), episodes=1),
+            media(8, "Shuushou", "OVA", 2011, ("PREQUEL", 7), ("SEQUEL", 9), episodes=1),
+            media(9, "Mirai Fukuin", "MOVIE", 2013, ("PREQUEL", 8), ("PARENT", 7), episodes=1))
+        self.assertEqual(steps, ["Satsujin Kousatsu (Kou)", "Shuushou", "Mirai Fukuin"])
+
     async def test_branch_of_a_skipped_version_skipped(self):
         # Fate : une seule version de l'histoire, la première sortie ; Unlimited Blade Works et sa suite sont écartés.
         steps, dropped, _ = await self.universe(
