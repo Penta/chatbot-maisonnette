@@ -126,6 +126,8 @@ class Status:
         """Ce que fait le bot, vu de lui-même (None : en ligne, sans activité)."""
         reason = f" (statut affiché : « {self.title} »)" if self.title else ""
         if self.kind is Kind.ANIME:
+            if not self.episode and self.follows:  # film entre deux saisons (Kimetsu no Yaiba : Mugen Ressha-hen)
+                return f"tu regardes le film « {self.title} », la suite de ce que tu as déjà vu"
             if not self.episode:  # film
                 return f"tu regardes l'anime « {self.title} »"
             # Les séries se regardent dans l'ordre depuis l'épisode 1 (voir anime_history.py).
@@ -494,7 +496,8 @@ class PresenceManager:
             anime, first = self.anime_history.choose(self.sources.anime)
             self.anime_history.start(anime)
             if anime.movie:  # un film en plusieurs parties dure le temps de toutes ses parties
-                return [(Status(kind, title=anime.title), (anime.episodes or 1) * anime.duration * 60 / speed)]
+                movie = Status(kind, title=anime.title, follows=anime.follows, sequel=anime.next_season is not None)
+                return [(movie, (anime.episodes or 1) * anime.duration * 60 / speed)]
             count = min(random.randint(*ANIME_EPISODES), available_episodes(anime) - first + 1)
             return [(Status(kind, title=anime.title, episode=n, episodes=anime.episodes, airing=anime.airing,
                             follows=anime.follows, sequel=anime.next_season is not None),

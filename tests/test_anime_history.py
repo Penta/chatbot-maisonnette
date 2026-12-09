@@ -165,6 +165,17 @@ class AnimeHistoryTest(unittest.TestCase):
         self.assertEqual(self.history.next_seasons([Anime("Saison 1", 12, 24, anilist_id=1, next_season=2)]),
                          {2: "Saison 1"})
 
+    def test_movie_chained_between_seasons(self):
+        # Kimetsu no Yaiba : saison 1, puis le film (vu en un seul statut), puis la saison suivante.
+        first = Anime("Kimetsu no Yaiba", 26, 24, anilist_id=101922, next_season=112151)
+        movie = Anime("Kimetsu no Yaiba: Mugen Ressha-hen", 1, 117, movie=True, anilist_id=112151, follows=True,
+                      next_season=142329)
+        self.watch(first, *range(1, 27))
+        self.history.link_next_seasons([movie], [])
+        self.assertEqual(self.history.in_progress([]), [movie])
+        self.history.watched(movie.title, None)
+        self.assertEqual(self.history.next_seasons([]), {142329: "Kimetsu no Yaiba: Mugen Ressha-hen"})
+
     def test_caught_up_airing_season_does_not_chain(self):
         # À jour d'une diffusion en cours : la saison n'est pas finie, sa suite attendra.
         self.watch(Anime("Saison en cours", 6, 24, airing=True, anilist_id=1, next_season=2), *range(1, 7))

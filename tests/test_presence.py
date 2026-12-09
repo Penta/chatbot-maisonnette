@@ -173,6 +173,11 @@ class DescribeAnimeTest(unittest.TestCase):
         status = Status(Kind.ANIME, title="Shingeki no Kyojin Season 2", episode=5, episodes=12, follows=True)
         self.assertIn("(tu as déjà vu les 4 précédents de cette saison)", status.describe())
 
+    def test_movie_between_seasons(self):
+        status = Status(Kind.ANIME, title="Kimetsu no Yaiba: Mugen Ressha-hen", follows=True, sequel=True)
+        self.assertEqual(status.describe(), "tu regardes le film « Kimetsu no Yaiba: Mugen Ressha-hen », la suite de ce "
+                                            "que tu as déjà vu")
+
     def test_last_episode(self):
         self.assertIn("(tu as déjà vu les 27 précédents, et c'est le dernier)", self.describe(28))
         self.assertIn("et c'est le dernier sorti pour l'instant", self.describe(6, episodes=6, airing=True))
@@ -241,22 +246,52 @@ class FetchAnimeTest(unittest.IsolatedAsyncioTestCase):
         # Pour retrouver la série sur AniList une fois sortie du top.
         self.assertEqual([a.anilist_id for a in await self.fetch(id=154587, status="FINISHED", episodes=28)], [154587])
 
-    async def test_seasons_linked(self):
-        # Shingeki no Kyojin Season 2 : suite d'une série TV, suivie de la Season 3.
-        relations = {"edges": [{"relationType": "PREQUEL", "node": {"id": 1, "format": "TV"}},
-                               {"relationType": "SEQUEL", "node": {"id": 3, "format": "TV"}},
-                               {"relationType": "SEQUEL", "node": {"id": 9, "format": "MOVIE"}}]}
-        [season] = await self.fetch(id=2, format="TV", status="FINISHED", episodes=12, relations=relations)
-        self.assertEqual((season.follows, season.next_season), (True, 3))
+    @staticmethod
+    def related(relation: str, anilist_id: int, form: str, year: int | None, month: int | None = None) -> dict:
+        """Lien d'AniList vers un autre anime (dates relevées sur AniList pour les exemples)."""
+        return {"relationType": relation, "node": {"id": anilist_id, "format": form,
+                                                   "startDate": {"year": year, "month": month, "day": None}}}
 
-    async def test_movies_ovas_and_spin_offs_are_not_seasons(self):
-        # Jujutsu Kaisen a pour « précédent » le film Jujutsu Kaisen 0, One Piece un spin-off en ONA,
-        # Shingeki no Kyojin une OVA : ce sont des premières saisons, qu'on peut commencer.
-        for prequel in ("MOVIE", "ONA", "OVA", "SPECIAL"):
-            with self.subTest(prequel=prequel):
-                relations = {"edges": [{"relationType": "PREQUEL", "node": {"id": 1, "format": prequel}}]}
-                [anime] = await self.fetch(format="TV", status="FINISHED", episodes=24, relations=relations)
-                self.assertFalse(anime.follows)
+    async def season(self, form: str, year: int, month: int, *edges: dict):
+        [anime] = await self.fetch(format=form, status="FINISHED", episodes=12, startDate={"year": year, "month": month},
+                                   relations={"edges": list(edges)})
+        return anime.follows, anime.next_season
+
+    async def test_seasons_linked(self):
+        # Shingeki no Kyojin Season 2 (2017) : suite de la saison 1 (2013), suivie de la Season 3 (2018).
+        self.assertEqual(await self.season("TV", 2017, 4, self.related("PREQUEL", 16498, "TV", 2013, 4),
+                                           self.related("SEQUEL", 99147, "TV", 2018, 7)), (True, 99147))
+
+    async def test_prequel_released_later_is_not_a_season_before(self):
+        # Jujutsu Kaisen (2020) a pour « précédent » le film Jujutsu Kaisen 0 (2021), One Piece (1999) un spin-off
+        # en ONA (2024) : ce sont des premières saisons, qu'on peut commencer.
+        self.assertEqual(await self.season("TV", 2020, 10, self.related("PREQUEL", 131573, "MOVIE", 2021, 12),
+                                           self.related("SEQUEL", 145064, "TV", 2023, 7)), (False, 145064))
+        self.assertEqual(await self.season("TV", 1999, 10, self.related("PREQUEL", 1, "ONA", 2024, 1)), (False, None))
+
+    async def test_ovas_and_specials_are_not_seasons(self):
+        # Histoires annexes, même sorties avant (l'OVA de Shingeki no Kyojin, un épisode spécial).
+        for form in ("OVA", "SPECIAL"):
+            with self.subTest(form=form):
+                self.assertEqual(await self.season("TV", 2015, 1, self.related("PREQUEL", 1, form, 2014, 12),
+                                                   self.related("SEQUEL", 2, form, 2016, 1)), (False, None))
+
+    async def test_movie_between_seasons(self):
+        # Kimetsu no Yaiba : saison 1 (2019), puis le film Mugen Ressha-hen (2020) plutôt que sa version TV (2021),
+        # qui raconte la même chose ; le film mène à Yuukaku-hen (2021), qui le suit.
+        self.assertEqual(await self.season("TV", 2019, 4, self.related("SEQUEL", 112151, "MOVIE", 2020, 10),
+                                           self.related("SEQUEL", 129874, "TV", 2021, 10)), (False, 112151))
+        self.assertEqual(await self.season("MOVIE", 2020, 10, self.related("PREQUEL", 101922, "TV", 2019, 4),
+                                           self.related("SEQUEL", 142329, "TV", 2021, 12)), (True, 142329))
+        self.assertEqual(await self.season("TV", 2021, 12, self.related("PREQUEL", 112151, "MOVIE", 2020, 10)),
+                         (True, None))
+
+    async def test_missing_dates(self):
+        # Sans date : un précédent compte s'il s'agit d'une série, pas d'un film ; une suite datée passe d'abord.
+        self.assertEqual(await self.season("TV", 2020, 1, self.related("PREQUEL", 1, "TV", None)), (True, None))
+        self.assertEqual(await self.season("TV", 2020, 1, self.related("PREQUEL", 1, "MOVIE", None)), (False, None))
+        self.assertEqual(await self.season("TV", 2020, 1, self.related("SEQUEL", 2, "TV", None),
+                                           self.related("SEQUEL", 3, "TV", 2022, 1)), (False, 3))
 
     async def test_ona_seasons_linked_together(self):
         relations = {"edges": [{"relationType": "PREQUEL", "node": {"id": 1, "format": "ONA"}}]}

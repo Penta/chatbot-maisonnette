@@ -16,10 +16,12 @@ logger = logging.getLogger("chatbot.presence")
 
 ANILIST_URL = "https://graphql.anilist.co"
 ANILIST_FIELDS = ("id title { romaji } format status episodes duration nextAiringEpisode { episode } "
-                  "relations { edges { relationType node { id format } } }")
-# Formats d'une saison de série : les saisons s'enchaînent entre eux (voir season_links). AniList range aussi parmi
-# les « précédents » des films et des OVA (celui de Jujutsu Kaisen est le film Jujutsu Kaisen 0) : ils ne comptent pas.
-SERIES_FORMATS = ("TV", "TV_SHORT")
+                  "startDate { year month day } "
+                  "relations { edges { relationType node { id format startDate { year month day } } } }")
+# Formats des étapes d'une histoire, enchaînées dans l'ordre de sortie (voir season_links) : saisons et films, comme
+# celui de Kimetsu no Yaiba entre ses saisons 1 et 2. Les OVA et épisodes spéciaux, souvent des histoires annexes,
+# n'en font pas partie.
+STEP_FORMATS = ("TV", "TV_SHORT", "ONA", "MOVIE")
 ANILIST_QUERY = """
 query ($page: Int) {
   Page(page: $page, perPage: 50) {
@@ -96,19 +98,35 @@ async def get_json(session: aiohttp.ClientSession, method: str, url: str, **kwar
         raise SourceError(type(exc).__name__) from None
 
 
-def season_links(m: dict) -> tuple[bool, int | None]:
-    """(suite d'une saison précédente, identifiant de la saison suivante) d'une réponse d'AniList. Seules les saisons
-    d'une série comptent : TV entre elles, ou ONA entre ONA. One Piece (TV) a pour « précédent » un court spin-off
-    en ONA, Jujutsu Kaisen le film Jujutsu Kaisen 0 : ce ne sont pas des saisons d'avant."""
-    current = m.get("format")
+def release_date(media: dict) -> tuple[int, int, int] | None:
+    """Date de sortie d'une réponse d'AniList (mois et jour à 0 s'ils manquent), ou None si l'année manque."""
+    date = media.get("startDate") or {}
+    if not isinstance(date.get("year"), int):
+        return None
+    return date["year"], date.get("month") or 0, date.get("day") or 0
 
-    def season(node: dict) -> bool:
-        return node.get("format") in SERIES_FORMATS or (node.get("format") == "ONA" and current == "ONA")
+
+def season_links(m: dict) -> tuple[bool, int | None]:
+    """(suite d'une étape précédente, identifiant de l'étape suivante) d'une réponse d'AniList : saisons et films
+    (STEP_FORMATS), dans l'ordre de sortie. AniList appelle aussi « précédent » ce qui raconte l'avant de l'histoire
+    mais est sorti après : le film Jujutsu Kaisen 0 (2021) pour la saison 1 de Jujutsu Kaisen (2020), un court
+    spin-off (2024) pour One Piece (1999). Un précédent ne compte donc que s'il est sorti avant ; sans date connue,
+    seulement s'il s'agit d'une série. L'étape suivante est la suite sortie la première : pour Kimetsu no Yaiba, le
+    film Mugen Ressha-hen (2020) plutôt que sa version TV (2021), qui raconte la même chose."""
+    released = release_date(m)
     edges = [edge for edge in ((m.get("relations") or {}).get("edges") or []) if isinstance(edge, dict)]
-    follows = any(edge.get("relationType") == "PREQUEL" and season(edge.get("node") or {}) for edge in edges)
-    following = [(edge.get("node") or {}).get("id") for edge in edges
-                 if edge.get("relationType") == "SEQUEL" and season(edge.get("node") or {})]
-    return follows, next((i for i in following if isinstance(i, int)), None)
+    steps = [(edge.get("relationType"), node) for edge in edges
+             if isinstance(node := edge.get("node"), dict) and node.get("format") in STEP_FORMATS]
+
+    def before(node: dict) -> bool:
+        if (date := release_date(node)) is None or released is None:
+            return node.get("format") != "MOVIE"
+        return date < released
+    follows = any(relation == "PREQUEL" and before(node) for relation, node in steps)
+    following = [node for relation, node in steps if relation == "SEQUEL" and isinstance(node.get("id"), int)]
+    # Sans date, une suite passe après celles qui en ont une ; à égalité, l'ordre d'AniList.
+    following.sort(key=lambda node: release_date(node) or (9999, 0, 0))
+    return follows, following[0]["id"] if following else None
 
 
 def parse_anime(m: dict) -> Anime | None:

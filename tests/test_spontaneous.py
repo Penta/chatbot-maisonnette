@@ -135,8 +135,15 @@ class OccasionNoteTest(unittest.TestCase):
         # Une saison suivante existe : ce n'est pas la fin de l'histoire.
         status = Status(Kind.ANIME, title="Shingeki no Kyojin", episode=25, episodes=25, sequel=True)
         note = occasion_note(status, datetime(2026, 12, 9, 21, 0))
-        self.assertIn("tu viens de finir cette saison de l'anime « Shingeki no Kyojin » : la saison suivante t'attend", note)
+        self.assertIn("tu viens de finir cette saison de l'anime « Shingeki no Kyojin » : ce n'est pas la fin", note)
+        self.assertNotIn("bientôt", note)  # la suite n'est peut-être pas encore sortie
         self.assertNotIn("terminer l'anime", note)
+
+    def test_movie_between_seasons_finished(self):
+        status = Status(Kind.ANIME, title="Kimetsu no Yaiba: Mugen Ressha-hen", follows=True, sequel=True)
+        note = occasion_note(status, datetime(2026, 12, 9, 21, 0))
+        self.assertIn("tu viens de finir le film « Kimetsu no Yaiba: Mugen Ressha-hen » : ce n'est pas la fin, "
+                      "l'histoire a une suite", note)
 
     def test_caught_up_with_an_airing_series(self):
         self.assertIn("le dernier sorti : tu es à jour et tu attends la suite", self.note(6, 6, airing=True))
