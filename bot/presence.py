@@ -434,10 +434,15 @@ class PresenceManager:
             for anilist_id in self.anime_history.to_discover():
                 await self.add_universe(anilist_id)
             if ids := self.anime_history.followed_ids():
-                for anilist_id in sorted(await self.sources.fetch_links(ids)):
-                    kept, skipped = self.anime_history.known_ids()
-                    if anilist_id not in kept | skipped:  # pas déjà ajouté avec l'univers d'un autre lien
-                        await self.add_universe(anilist_id)
+                kept, skipped = self.anime_history.known_ids()
+                if new := sorted(await self.sources.fetch_links(ids) - kept - skipped):
+                    # Lus d'un coup (une requête par lot de 50) : une suite annoncée, pas encore sortie, n'est pas
+                    # découverte, sans quoi chacune coûterait des requêtes chaque jour jusqu'à sa sortie.
+                    out = sorted(a.anilist_id for a in await self.sources.fetch_anime_by_ids(new) if a.anilist_id)
+                    for anilist_id in out:
+                        kept, skipped = self.anime_history.known_ids()
+                        if anilist_id not in kept | skipped:  # pas déjà ajouté avec l'univers d'un autre lien
+                            await self.add_universe(anilist_id)
         except SourceError as exc:
             logger.warning("Animes : vérification impossible sur AniList (%s).", exc)
         except Exception:  # réponse d'une forme inattendue : au démarrage, ne pas arrêter la gestion du statut

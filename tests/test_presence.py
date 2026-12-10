@@ -12,14 +12,26 @@ from zoneinfo import ZoneInfo
 
 from bot.anime_history import AnimeHistory
 from bot.presence import Kind, PresenceManager, Status, format_duration
-from bot.presence_sources import (DEEZER_TRACKS_URL, MAX_UNIVERSE_REQUESTS, Anime, PresenceSources, SourceError,
-                                  Track, Universe)
+from bot.presence_sources import (DEEZER_TRACKS_URL, MAX_UNIVERSE_REQUESTS, Anime, Pace, PresenceSources,
+                                  SourceError, Track, Universe)
 
 UTC = timezone.utc
 PARIS = ZoneInfo("Europe/Paris")
 # Tous les types de statut activés (la nuit n'est jamais tirée au sort : pas de poids).
 WEIGHTS = {kind.value: 1 for kind in Kind if kind is not Kind.NIGHT}
 T0 = datetime(2026, 11, 3, 9, 0, tzinfo=UTC)  # mardi 3 novembre 2026, 10 h à Paris
+
+
+_no_pace = mock.patch("bot.presence_sources.ANILIST_PACE", Pace(0))
+
+
+def setUpModule():
+    # Requêtes AniList sans attente dans les tests (voir PaceTest pour l'espacement lui-même).
+    _no_pace.start()
+
+
+def tearDownModule():
+    _no_pace.stop()
 
 
 def frozen_at(moment: datetime):
@@ -501,6 +513,28 @@ class MainStoryTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.history.universes()["Z Gundam"], ["Gundam", "Z Gundam"])
 
 
+class PaceTest(unittest.IsolatedAsyncioTestCase):
+    async def test_requests_spaced(self):
+        # Trois requêtes demandées en même temps : la première part tout de suite, les suivantes à leur tour. Plus de
+        # 30 d'affilée par minute, AniList refuserait la suite (la vérification quotidienne s'arrêtait là).
+        pace = Pace(2.1)
+        sleep = mock.AsyncMock()
+        with mock.patch("bot.presence_sources.time.monotonic", return_value=100.0), \
+                mock.patch("bot.presence_sources.asyncio.sleep", sleep):
+            for _ in range(3):
+                await pace.wait()
+        self.assertEqual([round(call.args[0], 6) for call in sleep.await_args_list], [2.1, 4.2])
+
+    async def test_no_wait_after_a_pause(self):
+        pace = Pace(2.1)
+        sleep = mock.AsyncMock()
+        with mock.patch("bot.presence_sources.asyncio.sleep", sleep), \
+                mock.patch("bot.presence_sources.time.monotonic", side_effect=[100.0, 200.0]):
+            await pace.wait()
+            await pace.wait()
+        sleep.assert_not_awaited()
+
+
 class DrawAnimeTest(unittest.IsolatedAsyncioTestCase):
     """Un film s'affiche sans numéro d'épisode ; une série qui n'a qu'un épisode sorti garde le sien."""
 
@@ -718,6 +752,11 @@ class CheckAnimeTest(unittest.IsolatedAsyncioTestCase):
     def tearDown(self):
         self._tmp.cleanup()
 
+    @staticmethod
+    def released(*animes: Anime) -> mock.AsyncMock:
+        """fetch_anime_by_ids qui ne trouve que ces animes (les autres : pas encore sortis)."""
+        return mock.AsyncMock(side_effect=lambda ids: [a for a in animes if a.anilist_id in ids])
+
     def patched(self, **fakes):
         """PresenceSources sans réseau : fetch_anime_by_ids, fetch_links, fetch_universe remplacés (vides par défaut)."""
         defaults = {"fetch_anime_by_ids": mock.AsyncMock(return_value=[]),
@@ -739,6 +778,7 @@ class CheckAnimeTest(unittest.IsolatedAsyncioTestCase):
     async def test_sequel_released_since_joins_its_universe(self):
         sequel = Anime("Saison suivante", 12, 24, anilist_id=102, released=(2027, 1, 1))
         with self.patched(fetch_links=mock.AsyncMock(return_value={101, 102}),
+                          fetch_anime_by_ids=self.released(sequel),
                           fetch_universe=mock.AsyncMock(return_value=universe(sequel, linked={101}))), \
                 self.assertLogs("chatbot.presence", "INFO"):
             await self.manager.check_anime()
@@ -756,18 +796,32 @@ class CheckAnimeTest(unittest.IsolatedAsyncioTestCase):
 
         async def links(ids):
             return {3} if 1 in ids else set()
-        with self.patched(fetch_links=mock.AsyncMock(side_effect=links),
-                          fetch_universe=mock.AsyncMock(return_value=universe(sequel, linked={1}))),                 self.assertLogs("chatbot.presence", "INFO"):
+        with self.patched(fetch_links=mock.AsyncMock(side_effect=links), fetch_anime_by_ids=self.released(sequel),
+                          fetch_universe=mock.AsyncMock(return_value=universe(sequel, linked={1}))), \
+                self.assertLogs("chatbot.presence", "INFO"):
             await self.manager.check_anime()
         self.assertEqual(self.history.universes()["JJK"], ["JJK", "JJK 0", "JJK 2"])
 
     async def test_universe_added_once_for_several_new_links(self):
         # Deux nouveautés du même univers : la première l'ajoute en entier, la seconde n'est pas redemandée.
         new = [Anime(f"Nouveau {i}", 12, 24, anilist_id=i, released=(2027, i, 1)) for i in (201, 202)]
-        with self.patched(fetch_links=mock.AsyncMock(return_value={201, 202}),
-                          fetch_universe=mock.AsyncMock(return_value=universe(*new, linked={101}))),                 self.assertLogs("chatbot.presence", "INFO"):
+        with self.patched(fetch_links=mock.AsyncMock(return_value={201, 202}), fetch_anime_by_ids=self.released(*new),
+                          fetch_universe=mock.AsyncMock(return_value=universe(*new, linked={101}))), \
+                self.assertLogs("chatbot.presence", "INFO"):
             await self.manager.check_anime()
         self.fakes["fetch_universe"].assert_awaited_once()
+
+    async def test_announced_sequels_not_discovered(self):
+        # Suites annoncées, pas encore sorties : lues avec les autres en une requête, sans découvrir leur univers
+        # (chacune coûtait sinon des requêtes chaque jour jusqu'à sa sortie).
+        sequel = Anime("Saison suivante", 12, 24, anilist_id=102, released=(2027, 1, 1))
+        with self.patched(fetch_links=mock.AsyncMock(return_value={102, 103, 104}),
+                          fetch_anime_by_ids=self.released(sequel),
+                          fetch_universe=mock.AsyncMock(return_value=universe(sequel, linked={101}))), \
+                self.assertLogs("chatbot.presence", "INFO"):
+            await self.manager.check_anime()
+        self.fakes["fetch_anime_by_ids"].assert_awaited_with([102, 103, 104])
+        self.fakes["fetch_universe"].assert_awaited_once_with(102, {101}, set())
 
     async def test_universe_undescribed_at_draw_discovered(self):
         # AniList injoignable au tirage de la saison 3 : l'univers est découvert, saisons d'avant comprises.

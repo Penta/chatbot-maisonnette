@@ -7,6 +7,7 @@ import html
 import json
 import logging
 import re
+import time
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
@@ -114,6 +115,34 @@ async def get_json(session: aiohttp.ClientSession, method: str, url: str, **kwar
             return await response.json(content_type=None)
     except (aiohttp.ClientError, asyncio.TimeoutError, ValueError) as exc:
         raise SourceError(type(exc).__name__) from None
+
+
+class Pace:
+    """Espace des requêtes : chacune attend son tour, interval secondes après la précédente (sans verrou : la place
+    est réservée avant d'attendre, et rien ne s'intercale entre deux await)."""
+
+    def __init__(self, interval: float):
+        self.interval = interval
+        self.next_slot = 0.0
+
+    async def wait(self) -> None:
+        now = time.monotonic()
+        slot = max(now, self.next_slot)
+        self.next_slot = slot + self.interval
+        if slot > now:
+            await asyncio.sleep(slot - now)
+
+
+# AniList refuse au-delà de 30 requêtes par minute (HTTP 429). Le top (10 pages), la vérification quotidienne (qui
+# grandit avec l'historique) et la découverte d'un grand univers (jusqu'à MAX_UNIVERSE_REQUESTS) en enverraient
+# davantage d'affilée : toutes ses requêtes sont donc espacées. Ce sont des tâches de fond, attendre ne gêne personne.
+ANILIST_PACE = Pace(2.1)
+
+
+async def post_anilist(session: aiohttp.ClientSession, payload: dict) -> dict:
+    """Requête à AniList, à son tour (voir ANILIST_PACE). Lève SourceError."""
+    await ANILIST_PACE.wait()
+    return await get_json(session, "POST", ANILIST_URL, json=payload)
 
 
 def release_date(media: dict) -> tuple[int, int, int] | None:
@@ -243,8 +272,7 @@ class PresenceSources:
     async def fetch_anime(session: aiohttp.ClientSession) -> list[Anime]:
         anime: dict[str, Anime] = {}
         for page in range(1, ANIME_PAGES + 1):
-            data = await get_json(session, "POST", ANILIST_URL,
-                                  json={"query": ANILIST_QUERY, "variables": {"page": page}})
+            data = await post_anilist(session, {"query": ANILIST_QUERY, "variables": {"page": page}})
             try:
                 media = data["data"]["Page"]["media"]
             except (KeyError, TypeError):
@@ -256,8 +284,9 @@ class PresenceSources:
 
     @staticmethod
     async def fetch_anime_by_ids(ids: list[int]) -> list[Anime]:
-        """État actuel de ces séries sur AniList, même sorties du top (voir PresenceManager.check_anime). Une
-        série introuvable, ou en pause sans date du prochain épisode, est absente de la liste. Lève SourceError."""
+        """État actuel de ces animes sur AniList, même sortis du top (voir PresenceManager.check_anime). Un anime
+        introuvable, pas encore sorti, ou en pause sans date du prochain épisode, est absent de la liste. Lève
+        SourceError."""
         async with aiohttp.ClientSession(timeout=TIMEOUT) as session:
             return [item for m in await PresenceSources.fetch_media(session, ids) if (item := parse_anime(m))]
 
@@ -266,8 +295,7 @@ class PresenceSources:
         """Réponses brutes d'AniList pour ces animes, par lots de 50. Lève SourceError."""
         media = []
         for start in range(0, len(ids), 50):
-            data = await get_json(session, "POST", ANILIST_URL,
-                                  json={"query": ANILIST_IDS_QUERY, "variables": {"ids": ids[start:start + 50]}})
+            data = await post_anilist(session, {"query": ANILIST_IDS_QUERY, "variables": {"ids": ids[start:start + 50]}})
             try:
                 media += [m for m in data["data"]["Page"]["media"] if isinstance(m, dict)]
             except (KeyError, TypeError):
