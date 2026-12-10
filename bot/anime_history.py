@@ -11,9 +11,9 @@ PresenceManager._step) : après un /skip ou la nuit, il est repris.
 
 Gardé dans anime_history.json : une entrée par étape (titre → infos, épisodes vus, univers), et une entrée « écartée »
 pour ce qui ne se regarde pas (résumé, remontage ou autre doublon écarté par Claude, clip musical), pour ne pas le
-tirer de nouveau. Les séries en diffusion sorties du top, les univers qu'AniList n'a pas pu décrire au tirage et la
-dernière étape de chaque univers sont revus chaque jour (voir PresenceManager.check_anime). Claude consulte le tout
-avec l'outil « mes_animes » (voir summary) quand on lui demande où il en est.
+tirer de nouveau. Les séries en diffusion sorties du top, les univers qu'AniList n'a pas pu décrire au tirage et les
+liens de chaque univers (une suite sortie depuis) sont revus chaque jour (voir PresenceManager.check_anime). Claude
+consulte le tout avec l'outil « mes_animes » (voir summary) quand on lui demande où il en est.
 """
 
 from __future__ import annotations
@@ -136,11 +136,13 @@ class AnimeHistory:
     def add_universe(self, steps: list[Anime], skipped: list[Anime] = (), linked: set[int] = frozenset(),
                      discovered: bool = True) -> str | None:
         """Retient les étapes d'un univers (déjà connues : gardées telles quelles) et les animes écartés. linked :
-        étapes de l'historique auxquelles il se rattache (univers qui s'agrandit). discovered : décrit par AniList ;
-        sinon (AniList injoignable), il le sera à la vérification quotidienne. Renvoie la clé de l'univers."""
+        animes de l'historique (étapes ou écartés) auxquels il se rattache (univers qui s'agrandit). discovered : décrit
+        par AniList ; sinon (AniList injoignable), il le sera à la vérification quotidienne. Renvoie la clé de
+        l'univers."""
         keys = [self.series[anime.title]["universe"] for anime in steps
                 if anime.title in self.series and not self.series[anime.title]["skip"]]
-        keys += [entry["universe"] for entry in self.series.values() if entry["id"] in linked and not entry["skip"]]
+        # Rattaché à un anime écarté (suite d'un récap) : même univers que lui.
+        keys += [entry["universe"] for entry in self.series.values() if entry["id"] in linked and entry["universe"]]
         key = keys[0] if keys else (steps[0].title if steps else None)
         added = [anime.title for anime in steps if anime.title not in self.series]
         for anime in steps:
@@ -216,13 +218,13 @@ class AnimeHistory:
                 ids += [self.series[title]["id"] for title in titles if self.series[title]["id"] is not None][:1]
         return ids
 
-    def last_steps(self) -> list[int]:
-        """Identifiant AniList de la dernière étape de chaque univers décrit : une suite sortie depuis s'y rattache."""
-        ids = []
-        for titles in self.universes().values():
-            if any(self.series[title]["discovered"] for title in titles):
-                ids += [self.series[title]["id"] for title in reversed(titles) if self.series[title]["id"] is not None][:1]
-        return ids
+    def followed_ids(self) -> list[int]:
+        """Identifiants AniList de tout ce que contiennent les univers décrits, écartés compris : une suite sortie
+        depuis peut se rattacher à n'importe lequel (la saison 2 de Jujutsu Kaisen à la saison 1, pas au film qui l'a
+        suivie ; une suite à un récap écarté)."""
+        described = {entry["universe"] for entry in self.series.values() if entry["discovered"] and not entry["skip"]}
+        return [entry["id"] for entry in self.series.values()
+                if entry["id"] is not None and entry["universe"] in described]
 
     # ------------------------------------------------------------ outil « mes_animes »
 

@@ -27,6 +27,7 @@ STEP_FORMATS = ("TV", "TV_SHORT", "ONA", "OVA", "SPECIAL", "MOVIE")
 # Liens qui font un univers : la trame principale. Les spin-offs, histoires annexes, parodies ou récaps (« SIDE_STORY »,
 # « SPIN_OFF », « SUMMARY »…) n'en font pas partie : Detective Conan ou Fate entraîneraient sinon des dizaines d'entrées.
 UNIVERSE_RELATIONS = ("PREQUEL", "SEQUEL")
+BOOK_FORMATS = ("MANGA", "NOVEL", "ONE_SHOT")  # formats AniList des œuvres écrites, jamais suivies
 MAX_UNIVERSE_MEDIA = 60  # animes lus au plus pour un univers
 # Requêtes au plus pour découvrir un univers, une par « niveau » de suites : Monogatari en demande 9. Une de plus que
 # la limite d'AniList (30 par minute) fait passer au secours (voir PresenceManager.choose_anime).
@@ -149,9 +150,12 @@ def parse_anime(m: dict) -> Anime | None:
 
 
 def edges(m: dict) -> list[tuple[str, int]]:
-    """Liens d'un anime vers les autres sur AniList : (relation, identifiant), comme ("SEQUEL", 123)."""
+    """Liens d'un anime vers les autres animes sur AniList : (relation, identifiant), comme ("SEQUEL", 123). Les
+    liens vers un manga ou un roman (sa suite écrite, par exemple) sont laissés : ils ne se regardent pas, et
+    chercher chaque jour à les découvrir coûterait des requêtes pour rien."""
     return [(edge.get("relationType"), edge["node"]["id"]) for edge in (m.get("relations") or {}).get("edges") or []
-            if isinstance(edge, dict) and isinstance(edge.get("node"), dict) and isinstance(edge["node"].get("id"), int)]
+            if isinstance(edge, dict) and isinstance(edge.get("node"), dict) and isinstance(edge["node"].get("id"), int)
+            and edge["node"].get("format") not in BOOK_FORMATS]
 
 
 def linked_ids(m: dict) -> list[int]:
@@ -274,7 +278,7 @@ class PresenceSources:
     async def fetch_universe(start: int, kept: set[int] = frozenset(), skipped: set[int] = frozenset()) -> Universe:
         """Univers d'un anime : tout ce qui s'y rattache par les liens « suite » et « précédent », de proche en proche
         (une requête par niveau). Les animes déjà dans l'historique (kept : ses étapes, skipped : ceux qu'il a
-        écartés) ne sont pas relus.
+        écartés) ne sont pas relus : ceux auxquels il se rattache sont dans Universe.linked.
 
         Les étapes possibles sont les animes sortis des formats STEP_FORMATS, dans l'ordre de sortie : Claude en
         écarte ensuite les résumés, remontages et autres doublons (voir PresenceManager.main_story), d'après les
@@ -295,10 +299,9 @@ class PresenceSources:
                         continue
                     media[m["id"]] = m
                     for other in linked_ids(m):
-                        if other in kept:
+                        if other in kept or other in skipped:  # une suite peut se rattacher à un récap écarté
                             linked.add(other)
-                        elif other not in skipped and other not in media and other not in asked \
-                                and other not in following:
+                        elif other not in media and other not in asked and other not in following:
                             following.append(other)
                 frontier = following
         found = [(anime, m) for m in media.values() if (anime := parse_anime(m))]
@@ -313,8 +316,8 @@ class PresenceSources:
 
     @staticmethod
     async def fetch_links(ids: list[int]) -> set[int]:
-        """Animes reliés (suite, précédent) à ceux-ci, d'après AniList : une suite sortie depuis y apparaît. Lève
-        SourceError."""
+        """Animes reliés (suite, précédent) à ceux-ci, d'après AniList, par lots de 50 : une suite sortie depuis y
+        apparaît. Lève SourceError."""
         async with aiohttp.ClientSession(timeout=TIMEOUT) as session:
             return {other for m in await PresenceSources.fetch_media(session, ids) for other in linked_ids(m)}
 

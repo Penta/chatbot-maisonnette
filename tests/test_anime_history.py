@@ -147,6 +147,20 @@ class UniverseTest(HistoryTestCase):
             self.assertEqual(self.history.add_universe([season_3], linked={112151}), key)
         self.assertEqual(self.history.universes()[key], [SEASON_1.title, FILM.title, season_3.title])
 
+    def test_every_step_and_skipped_anime_followed(self):
+        # Une suite peut se rattacher à n'importe quelle étape, ou à un récap écarté : tout est revu chaque jour.
+        recut = Anime("Kimetsu no Yaiba: Mugen Ressha-hen (TV)", 7, 24, anilist_id=129874, released=(2021, 10, 10))
+        self.history.add_universe(KIMETSU, [recut])
+        self.watch(FRIEREN)
+        self.history.add_universe([DANDADAN], discovered=False)  # pas encore décrit : vu par to_discover
+        self.assertEqual(sorted(self.history.followed_ids()), [10, 101922, 112151, 129874, 142329])
+
+    def test_sequel_of_a_skipped_anime_joins_its_universe(self):
+        recut = Anime("Kimetsu no Yaiba: Mugen Ressha-hen (TV)", 7, 24, anilist_id=129874, released=(2021, 10, 10))
+        key = self.history.add_universe([SEASON_1, FILM], [recut])
+        self.assertEqual(self.history.add_universe([SEASON_2], linked={129874}), key)
+        self.assertEqual(self.history.universes(), {key: [SEASON_1.title, FILM.title, SEASON_2.title]})
+
     def test_known_steps_kept_as_they_are(self):
         self.watch(SEASON_1, 1, 2)
         self.history.add_universe(KIMETSU)
@@ -156,10 +170,10 @@ class UniverseTest(HistoryTestCase):
     def test_universe_described_later_when_anilist_was_down(self):
         self.history.add_universe([SEASON_2], discovered=False)
         self.assertEqual(self.history.to_discover(), [142329])
-        self.assertEqual(self.history.last_steps(), [])
+        self.assertEqual(self.history.followed_ids(), [])
         self.history.add_universe(KIMETSU)  # découvert le lendemain : étapes d'avant comprises
         self.assertEqual(self.history.to_discover(), [])
-        self.assertEqual(self.history.last_steps(), [142329])
+        self.assertEqual(sorted(self.history.followed_ids()), [101922, 112151, 142329])
         self.assertEqual(self.history.next_step(SEASON_2.title, []), (SEASON_1, 1))
 
     def test_airing_series_out_of_the_top_checked(self):

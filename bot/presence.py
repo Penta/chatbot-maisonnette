@@ -425,17 +425,19 @@ class PresenceManager:
     async def check_anime(self) -> None:
         """Vérifie sur AniList, une fois par jour avec les listes : les séries en diffusion sorties du top 500 (sans
         cela, le bot ne saurait pas qu'elles ont de nouveaux épisodes, ou que leur saison est finie), les univers
-        qu'AniList n'a pas pu décrire au tirage, et la dernière étape de chaque univers, pour une suite sortie depuis.
-        AniList qui ne répond pas : rien ne change, nouvel essai le lendemain."""
+        qu'AniList n'a pas pu décrire au tirage, et les liens de tout ce que contient chaque univers, pour une suite
+        sortie depuis : peu de nouvelles saisons entrent dans le top 500. AniList qui ne répond pas : rien ne change,
+        nouvel essai le lendemain."""
         try:
             if ids := self.anime_history.to_check(self.sources.anime):
                 self.anime_history.update(await self.sources.fetch_anime_by_ids(ids))
             for anilist_id in self.anime_history.to_discover():
                 await self.add_universe(anilist_id)
-            if ids := self.anime_history.last_steps():
-                kept, skipped = self.anime_history.known_ids()
-                for anilist_id in sorted(await self.sources.fetch_links(ids) - kept - skipped):
-                    await self.add_universe(anilist_id)
+            if ids := self.anime_history.followed_ids():
+                for anilist_id in sorted(await self.sources.fetch_links(ids)):
+                    kept, skipped = self.anime_history.known_ids()
+                    if anilist_id not in kept | skipped:  # pas déjà ajouté avec l'univers d'un autre lien
+                        await self.add_universe(anilist_id)
         except SourceError as exc:
             logger.warning("Animes : vérification impossible sur AniList (%s).", exc)
         except Exception:  # réponse d'une forme inattendue : au démarrage, ne pas arrêter la gestion du statut

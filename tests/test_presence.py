@@ -398,7 +398,7 @@ class UniverseTest(unittest.IsolatedAsyncioTestCase):
         # vers ce qui est déjà trié restent dans sa ligne : Claude en connaît la liste (voir MainStoryTest).
         steps, _, linked = await self.universe(4, media(4, "S4", "TV", 2026, ("PREQUEL", 3), ("PREQUEL", 9)),
                                                kept={3}, skipped={9})
-        self.assertEqual((steps, linked), (["S4"], {3}))
+        self.assertEqual((steps, linked), (["S4"], {3, 9}))
         self.assertEqual(self.requests, [[4]])
         self.assertTrue(self.lines[4].endswith("liens : PREQUEL 3, PREQUEL 9"))
 
@@ -407,7 +407,20 @@ class UniverseTest(unittest.IsolatedAsyncioTestCase):
         await self.universe(29, *chain)
         self.assertEqual(len(self.requests), MAX_UNIVERSE_REQUESTS)
 
-    async def test_links_of_last_steps(self):
+    async def test_skipped_neighbour_links_the_universe(self):
+        # Une suite reliée seulement à un récap écarté : rattachée à son univers par lui.
+        steps, _, linked = await self.universe(4, media(4, "S2", "TV", 2026, ("PREQUEL", 9)), kept={3}, skipped={9})
+        self.assertEqual((steps, linked), (["S2"], {9}))
+        self.assertEqual(self.requests, [[4]])
+
+    async def test_written_works_not_followed(self):
+        # Sa suite en manga n'est pas un anime : jamais demandée à AniList.
+        m = media(1, "S1", "TV", 2020)
+        m["relations"]["edges"].append({"relationType": "SEQUEL", "node": {"id": 50, "format": "MANGA"}})
+        steps, _, _ = await self.universe(1, m)
+        self.assertEqual((steps, self.requests), (["S1"], [[1]]))
+
+    async def test_links_of_followed_animes(self):
         graph = [media(1, "S1", "TV", 2020, ("SEQUEL", 2), ("ALTERNATIVE", 7), ("SIDE_STORY", 8))]
 
         async def fetch_media(_session, ids):
@@ -714,6 +727,29 @@ class CheckAnimeTest(unittest.IsolatedAsyncioTestCase):
         self.fakes["fetch_links"].assert_awaited_once_with([101])
         self.fakes["fetch_universe"].assert_awaited_once_with(102, {101}, set())
         self.assertEqual(self.history.universes(), {"Saison en cours": ["Saison en cours", "Saison suivante"]})
+
+    async def test_sequel_of_an_earlier_step_found(self):
+        # Jujutsu Kaisen : la saison 2 est reliée à la saison 1, pas au film 0 sorti entre les deux. Toutes les étapes
+        # sont revues, pas seulement la dernière.
+        season, film = (Anime("JJK", 24, 24, anilist_id=1, released=(2020, 10, 3)),
+                        Anime("JJK 0", 1, 105, movie=True, anilist_id=2, released=(2021, 12, 24)))
+        self.history.add_universe([season, film])
+        sequel = Anime("JJK 2", 23, 24, anilist_id=3, released=(2023, 7, 6))
+
+        async def links(ids):
+            return {3} if 1 in ids else set()
+        with self.patched(fetch_links=mock.AsyncMock(side_effect=links),
+                          fetch_universe=mock.AsyncMock(return_value=universe(sequel, linked={1}))),                 self.assertLogs("chatbot.presence", "INFO"):
+            await self.manager.check_anime()
+        self.assertEqual(self.history.universes()["JJK"], ["JJK", "JJK 0", "JJK 2"])
+
+    async def test_universe_added_once_for_several_new_links(self):
+        # Deux nouveautés du même univers : la première l'ajoute en entier, la seconde n'est pas redemandée.
+        new = [Anime(f"Nouveau {i}", 12, 24, anilist_id=i, released=(2027, i, 1)) for i in (201, 202)]
+        with self.patched(fetch_links=mock.AsyncMock(return_value={201, 202}),
+                          fetch_universe=mock.AsyncMock(return_value=universe(*new, linked={101}))),                 self.assertLogs("chatbot.presence", "INFO"):
+            await self.manager.check_anime()
+        self.fakes["fetch_universe"].assert_awaited_once()
 
     async def test_universe_undescribed_at_draw_discovered(self):
         # AniList injoignable au tirage de la saison 3 : l'univers est découvert, saisons d'avant comprises.
