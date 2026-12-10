@@ -461,8 +461,8 @@ class PresenceManager:
         """(étapes, écartés) parmi les étapes possibles d'un univers : Claude garde l'histoire principale et écarte
         résumés, remontages et autres doublons, en sachant ce qui en est déjà trié (univers qui s'agrandit). Un seul
         anime d'un univers nouveau : rien à trier. Claude injoignable ou réponse inutilisable : tout est gardé, dans
-        l'ordre de sortie ; un doublon regardé de temps en temps ne gêne personne. linked : étapes connues
-        auxquelles l'univers se rattache."""
+        l'ordre de sortie ; un doublon regardé de temps en temps ne gêne personne. linked : animes de
+        l'historique auxquels l'univers se rattache, étapes ou écartés (suite d'un récap)."""
         # Déjà dans l'historique (étape tirée seule avant d'être décrite, ou renommée depuis sur AniList, d'où aussi
         # l'identifiant) : déjà trié, et gardé tel quel.
         kept, skipped = self.anime_history.known_ids()
@@ -491,8 +491,10 @@ class PresenceManager:
     async def choose_anime(self) -> tuple[Anime, int]:
         """Anime à regarder et premier épisode. Pour un nouvel univers, il est d'abord découvert sur AniList, et
         commence par sa première étape sortie : tirer la saison 3 fait commencer par la saison 1. Tiré sans rien à
-        regarder (résumé écarté par Claude, ou suite d'un univers déjà fini), un autre est essayé. AniList injoignable : un univers en
-        cours, sinon l'anime tiré seul, décrit plus tard par la vérification quotidienne."""
+        regarder (résumé écarté par Claude, ou suite d'un univers déjà fini), un autre est essayé, NEW_UNIVERSE_ATTEMPTS
+        fois au plus ; ensuite, un univers en cours, sinon un anime du top encore inconnu, commencé seul (jamais un
+        anime écarté). AniList injoignable : un univers en cours, sinon l'anime tiré seul, décrit plus tard par la
+        vérification quotidienne."""
         for _ in range(NEW_UNIVERSE_ATTEMPTS):
             anime, first = self.anime_history.choose(self.sources.anime)
             if first is not None:

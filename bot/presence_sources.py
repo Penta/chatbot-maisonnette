@@ -89,7 +89,7 @@ class Universe:
     """Univers d'un anime lu sur AniList (voir PresenceSources.fetch_universe), avant le tri de Claude."""
     candidates: list[Anime]  # étapes possibles (tout sauf les clips), dans l'ordre de sortie
     clips: list[Anime]       # clips musicaux rencontrés : jamais des étapes
-    linked: set[int]         # étapes connues de l'historique auxquelles il se rattache
+    linked: set[int]         # animes de l'historique (étapes ou écartés) auxquels il se rattache
     lines: dict[int, str]    # description de chaque étape possible, pour Claude (voir describe_media)
 
 

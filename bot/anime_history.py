@@ -4,7 +4,8 @@ Un univers, c'est une série avec tout ce qui la suit ou la précède sur AniLis
 regardé dans l'ordre de sortie : tirer la saison 3 de Shingeki no Kyojin fait commencer l'univers par sa saison 1 (voir
 PresenceSources.fetch_universe et PresenceManager.choose_anime). Comme un vrai spectateur, il suit quelques univers à la
 fois (voir choose) : le plus souvent il en continue un (CONTINUE_CHANCE), sinon il en commence un nouveau, avec au plus
-MAX_IN_PROGRESS univers en cours, dont un seul avec une série de plus de LONG_SERIES épisodes (One Piece, Naruto). Un
+MAX_IN_PROGRESS univers en cours, dont en principe un seul avec une série de plus de LONG_SERIES épisodes (One Piece,
+Naruto). Un
 univers fini n'est plus tiré ; une série en cours de diffusion revient quand de nouveaux épisodes sortent, et un univers
 fini reprend quand une suite sort. Un épisode ne compte comme vu que s'il est allé jusqu'au bout (voir
 PresenceManager._step) : après un /skip ou la nuit, il est repris.
@@ -119,8 +120,9 @@ class AnimeHistory:
         ongoing = [(titles, step) for titles in self.universes().values() if (step := self._next(titles, current))]
         new = [anime for anime in sources if anime.title not in self.series]
         if any(self._longest(titles, current) > LONG_SERIES for titles, _ in ongoing):
-            # Le reste de son univers n'est connu qu'après : seul l'anime tiré compte ici (un film de Dragon Ball
-            # tiré pendant One Piece passe donc, avec Dragon Ball Z dans son univers).
+            # Le reste de son univers n'est connu qu'après : seul l'anime tiré compte ici. Une saison courte de Bleach
+            # ou un film de Dragon Ball tirés pendant One Piece passent donc, avec Bleach ou Dragon Ball Z dans leur
+            # univers : rare, et accepté plutôt que de découvrir chaque univers avant de choisir.
             new = [anime for anime in new if available(anime) <= LONG_SERIES]
         if ongoing and (len(ongoing) >= MAX_IN_PROGRESS or not new or random.random() < CONTINUE_CHANCE):
             return random.choice(ongoing)[1]
