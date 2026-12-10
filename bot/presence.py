@@ -463,8 +463,11 @@ class PresenceManager:
         anime d'un univers nouveau : rien à trier. Claude injoignable ou réponse inutilisable : tout est gardé, dans
         l'ordre de sortie ; un doublon regardé de temps en temps ne gêne personne. linked : étapes connues
         auxquelles l'univers se rattache."""
-        # Déjà dans l'historique (étape tirée seule avant d'être décrite) : déjà trié, et gardé tel quel.
-        candidates = [anime for anime in universe.candidates if anime.title not in self.anime_history.series]
+        # Déjà dans l'historique (étape tirée seule avant d'être décrite, ou renommée depuis sur AniList, d'où aussi
+        # l'identifiant) : déjà trié, et gardé tel quel.
+        kept, skipped = self.anime_history.known_ids()
+        candidates = [anime for anime in universe.candidates
+                      if anime.title not in self.anime_history.series and anime.anilist_id not in kept | skipped]
         known = self.anime_history.members(linked)
         if not candidates or (len(candidates) == 1 and not known):
             return candidates, []

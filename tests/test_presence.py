@@ -501,6 +501,16 @@ class MainStoryTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(self.history.series[recap.title]["skip"])
         self.assertEqual(self.history.universes()["Gundam"], ["Gundam", "Z Gundam"])
 
+    async def test_renamed_step_not_added_again(self):
+        # AniList a changé le titre d'une étape déjà vue : le top la donne sous son nouveau titre, mais c'est le même
+        # anime (même identifiant). Ni nouvel appel à Claude, ni seconde étape à revoir depuis l'épisode 1.
+        self.history.add_universe(self.gundam[:1])
+        self.history.watched("Gundam", 43)
+        renamed = Anime("Mobile Suit Gundam", 43, 24, anilist_id=80, released=(1979, 4, 7))
+        key = await self.add(universe(renamed, linked={80}), [80])
+        self.manager.claude.main_story.assert_not_awaited()
+        self.assertEqual(self.history.universes(), {key: ["Gundam"]})
+
     async def test_step_drawn_alone_not_sorted_again(self):
         # Tiré seul quand AniList ne répondait pas, puis décrit : il est déjà regardé, Claude le sait.
         self.history.add_universe([self.gundam[2]], discovered=False)
