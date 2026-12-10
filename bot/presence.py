@@ -506,8 +506,6 @@ class PresenceManager:
                 if ongoing := self.anime_history.ongoing(self.sources.anime):
                     return random.choice(ongoing)
                 break
-            if anime.title not in self.anime_history.series:  # clip musical tiré du top : écarté, pas retiré
-                self.anime_history.add_universe([], [anime], discovered=False)
             if key is not None and (step := self.anime_history.next_step(key, self.sources.anime)):
                 return step
         if anime.title in self.anime_history.series:

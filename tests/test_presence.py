@@ -597,11 +597,23 @@ class DrawAnimeTest(unittest.IsolatedAsyncioTestCase):
     async def test_music_video_drawn_skipped_and_universe_started(self):
         # Un clip musical du top n'est pas une étape : son univers commence, et il n'est plus tiré.
         season = Anime("Saison 1", 12, 24, anilist_id=1, released=(2018, 1, 1))
-        fetch = mock.AsyncMock(return_value=universe(season))
+        clip = Anime("Clip", 1, 4, anilist_id=5)
+        fetch = mock.AsyncMock(return_value=Universe([season], [clip], set(), {1: "- 1 : Saison 1"}))
         with mock.patch.object(PresenceSources, "fetch_universe", fetch):
-            program = await self.draw(Anime("Clip", 1, 4, anilist_id=5))
+            program = await self.draw(clip)
         self.assertEqual(program[0].title, "Saison 1")
         self.assertTrue(self.manager.anime_history.series["Clip"]["skip"])
+
+    async def test_drawn_anime_unreadable_on_anilist_not_skipped(self):
+        # Saison 3 tirée du top, mais illisible sur AniList au moment de la découverte (diffusion qui vient de finir,
+        # encore « en cours » sans prochain épisode) : l'univers commence par la saison 1, et la saison 3 n'est pas
+        # écartée pour autant. Elle le restait sinon pour toujours, et Rika la sautait.
+        seasons = [Anime(f"Saison {i}", 12, 24, anilist_id=i, released=(2010 + i, 1, 1)) for i in (1, 2, 3)]
+        fetch = mock.AsyncMock(return_value=universe(*seasons[:2]))
+        with mock.patch.object(PresenceSources, "fetch_universe", fetch):
+            program = await self.draw(seasons[2])
+        self.assertEqual(program[0].title, "Saison 1")
+        self.assertNotIn("Saison 3", self.manager.anime_history.series)  # retrouvée plus tard par ses liens
 
     async def test_skipped_anime_never_started(self):
         # Trois tirages de suite tombent sur des récaps d'un univers déjà fini, que Claude écarte : le dernier n'est
