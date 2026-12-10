@@ -31,7 +31,7 @@ import discord
 from .anime_history import AnimeHistory
 from .anime_history import available as available_episodes
 from .memory import ToolResult
-from .presence_sources import Anime, Game, PresenceSources, SourceError, Track
+from .presence_sources import Anime, Game, PresenceSources, SourceError, Track, Universe
 
 if TYPE_CHECKING:
     from discord.ext import commands
@@ -442,16 +442,46 @@ class PresenceManager:
             logger.exception("Animes : réponse inattendue d'AniList.")
 
     async def add_universe(self, anilist_id: int) -> str | None:
-        """Découvre sur AniList l'univers de cet anime et l'ajoute à l'historique (étapes nouvelles seulement) ;
-        renvoie sa clé. Lève SourceError."""
+        """Découvre sur AniList l'univers de cet anime, en fait trier l'histoire principale par Claude (voir
+        main_story) et l'ajoute à l'historique (étapes nouvelles seulement) ; renvoie sa clé. Lève SourceError."""
         kept, skipped = self.anime_history.known_ids()
-        steps, dropped, linked = await self.sources.fetch_universe(anilist_id, kept, skipped)
-        return self.anime_history.add_universe(steps, dropped, linked | ({anilist_id} & kept))
+        universe = await self.sources.fetch_universe(anilist_id, kept, skipped)
+        linked = universe.linked | ({anilist_id} & kept)  # tiré seul (AniList injoignable), décrit plus tard
+        steps, dropped = await self.main_story(universe, linked)
+        return self.anime_history.add_universe(steps, dropped + universe.clips, linked)
+
+    async def main_story(self, universe: Universe, linked: set[int]) -> tuple[list[Anime], list[Anime]]:
+        """(étapes, écartés) parmi les étapes possibles d'un univers : Claude garde l'histoire principale et écarte
+        résumés, remontages et autres doublons, en sachant ce qui en est déjà trié (univers qui s'agrandit). Un seul
+        anime d'un univers nouveau : rien à trier. Claude injoignable ou réponse inutilisable : tout est gardé, dans
+        l'ordre de sortie ; un doublon regardé de temps en temps ne gêne personne. linked : étapes connues
+        auxquelles l'univers se rattache."""
+        # Déjà dans l'historique (étape tirée seule avant d'être décrite) : déjà trié, et gardé tel quel.
+        candidates = [anime for anime in universe.candidates if anime.title not in self.anime_history.series]
+        known = self.anime_history.members(linked)
+        if not candidates or (len(candidates) == 1 and not known):
+            return candidates, []
+        known_lines = [f"- {anime.anilist_id} : {anime.title}"
+                       f" ({anime.released[0] if anime.released else 'date inconnue'}) : {'écarté' if skip else 'gardé'}"
+                       for anime, skip in known]
+        answer = await self.claude.main_story([universe.lines[anime.anilist_id] for anime in candidates],
+                                              known_lines)
+        if answer is None:
+            return candidates, []
+        steps = [anime for anime in candidates if anime.anilist_id in answer]
+        if not steps and not known:  # tout écarté d'un univers nouveau : réponse sans doute fausse
+            logger.warning("Anime : Claude a écarté tout l'univers de « %s », tout est gardé.", candidates[0].title)
+            return candidates, []
+        dropped = [anime for anime in candidates if anime.anilist_id not in answer]
+        if dropped:
+            logger.info("Anime : écarté(s) par Claude (résumés, remontages…) : %s.",
+                        ", ".join(anime.title for anime in dropped))
+        return steps, dropped
 
     async def choose_anime(self) -> tuple[Anime, int]:
         """Anime à regarder et premier épisode. Pour un nouvel univers, il est d'abord découvert sur AniList, et
         commence par sa première étape sortie : tirer la saison 3 fait commencer par la saison 1. Tiré sans rien à
-        regarder (version alternative d'une étape déjà là), un autre est essayé. AniList injoignable : un univers en
+        regarder (résumé écarté par Claude, ou suite d'un univers déjà fini), un autre est essayé. AniList injoignable : un univers en
         cours, sinon l'anime tiré seul, décrit plus tard par la vérification quotidienne."""
         for _ in range(NEW_UNIVERSE_ATTEMPTS):
             anime, first = self.anime_history.choose(self.sources.anime)

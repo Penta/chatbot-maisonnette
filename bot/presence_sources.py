@@ -18,21 +18,19 @@ ANILIST_URL = "https://graphql.anilist.co"
 ANILIST_FIELDS = ("id title { romaji } format status episodes duration nextAiringEpisode { episode } "
                   "startDate { year month day } "
                   "relations { edges { relationType node { id format startDate { year month day } } } }")
-# Formats des étapes d'un univers, regardées dans l'ordre de sortie (voir fetch_universe) : séries et films (comme
-# celui de Kimetsu no Yaiba entre deux saisons), OVA et épisodes spéciaux. Reliés comme « suite » ou « précédent », ils
-# sont sur la trame : Zoku Owarimonogatari est une OVA, la fin de Shingeki no Kyojin (The Final Season - Kanketsu-hen)
-# deux épisodes spéciaux. Une histoire annexe ou un récap est relié autrement, et n'est pas suivi (voir
-# UNIVERSE_RELATIONS et universe_steps). Seuls les clips musicaux ne sont pas regardés.
+# Formats des étapes possibles d'un univers (voir fetch_universe) : séries et films (comme celui de Kimetsu no Yaiba
+# entre deux saisons), OVA et épisodes spéciaux. Zoku Owarimonogatari est une OVA, la fin de Shingeki no Kyojin (The
+# Final Season - Kanketsu-hen) deux épisodes spéciaux. Seuls les clips musicaux ne sont jamais regardés. Parmi ces
+# étapes possibles, Claude écarte ensuite les résumés, remontages et autres doublons (voir
+# PresenceManager.main_story).
 STEP_FORMATS = ("TV", "TV_SHORT", "ONA", "OVA", "SPECIAL", "MOVIE")
 # Liens qui font un univers : la trame principale. Les spin-offs, histoires annexes, parodies ou récaps (« SIDE_STORY »,
 # « SPIN_OFF », « SUMMARY »…) n'en font pas partie : Detective Conan ou Fate entraîneraient sinon des dizaines d'entrées.
 UNIVERSE_RELATIONS = ("PREQUEL", "SEQUEL")
 MAX_UNIVERSE_MEDIA = 60  # animes lus au plus pour un univers
-MAX_UNIVERSE_STEPS = 30  # étapes gardées au plus, les premières sorties
 # Requêtes au plus pour découvrir un univers, une par « niveau » de suites : Monogatari en demande 9. Une de plus que
 # la limite d'AniList (30 par minute) fait passer au secours (voir PresenceManager.choose_anime).
 MAX_UNIVERSE_REQUESTS = 20
-SHORT_SERIES = 13  # épisodes au plus d'une version TV d'un film, écartée comme doublon (voir universe_steps)
 ANILIST_QUERY = """
 query ($page: Int) {
   Page(page: $page, perPage: 50) {
@@ -81,6 +79,15 @@ class Anime:
     airing: bool = False  # en cours de diffusion : d'autres épisodes sortiront (voir anime_history)
     anilist_id: int | None = None  # pour retrouver la série sur AniList une fois sortie du top
     released: tuple[int, int, int] | None = None  # date de sortie (mois et jour à 0 s'ils manquent) : ordre d'un univers
+
+
+@dataclass
+class Universe:
+    """Univers d'un anime lu sur AniList (voir PresenceSources.fetch_universe), avant le tri de Claude."""
+    candidates: list[Anime]  # étapes possibles (STEP_FORMATS), dans l'ordre de sortie
+    clips: list[Anime]       # clips musicaux rencontrés : jamais des étapes
+    linked: set[int]         # étapes connues de l'historique auxquelles il se rattache
+    lines: dict[int, str]    # description de chaque étape possible, pour Claude (voir describe_media)
 
 
 @dataclass(frozen=True)
@@ -141,59 +148,28 @@ def parse_anime(m: dict) -> Anime | None:
                  airing=status in ("RELEASING", "HIATUS"), anilist_id=anilist_id, released=release_date(m))
 
 
+def edges(m: dict) -> list[tuple[str, int]]:
+    """Liens d'un anime vers les autres sur AniList : (relation, identifiant), comme ("SEQUEL", 123)."""
+    return [(edge.get("relationType"), edge["node"]["id"]) for edge in (m.get("relations") or {}).get("edges") or []
+            if isinstance(edge, dict) and isinstance(edge.get("node"), dict) and isinstance(edge["node"].get("id"), int)]
+
+
 def linked_ids(m: dict) -> list[int]:
     """Identifiants des animes reliés à celui-ci dans un même univers (voir UNIVERSE_RELATIONS)."""
-    edges = (m.get("relations") or {}).get("edges") or []
-    return [edge["node"]["id"] for edge in edges
-            if isinstance(edge, dict) and edge.get("relationType") in UNIVERSE_RELATIONS
-            and isinstance(edge.get("node"), dict) and isinstance(edge["node"].get("id"), int)]
+    return [other for relation, other in edges(m) if relation in UNIVERSE_RELATIONS]
 
 
-def universe_steps(media: dict[int, dict], kept: set[int] = frozenset(), skipped: set[int] = frozenset()
-                   ) -> tuple[list[Anime], list[Anime]]:
-    """Étapes regardables d'un univers (séries et films sortis), dans l'ordre de sortie, et animes écartés.
-
-    Écartés, dans l'ordre de sortie : une version alternative (lien « ALTERNATIVE » d'AniList) d'une étape gardée
-    (le film Mugen Ressha-hen et sa version TV, Dragon Ball Z et son remontage Dragon Ball Kai), et une étape dont
-    toutes les étapes précédentes sont écartées (Unlimited Blade Works 2nd Season, après la version alternative
-    écartée). Pour Fate, une seule version de l'histoire est donc regardée, la première sortie. Exception : une série
-    de plus de SHORT_SERIES épisodes qui reprend seulement des films est gardée, elle les prolonge (Dragon Ball Super,
-    après les films Kami to Kami et Fukkatsu no « F »). Écartée aussi, une étape tirée d'une étape gardée (lien
-    « PARENT » : films de montage, récaps), sans entraîner ce qui la suit. kept et skipped : étapes déjà gardées ou
-    écartées de l'historique, pour un univers qui s'agrandit."""
-    candidates = sorted(((anime, m) for m in media.values()
-                         if m.get("format") in STEP_FORMATS and (anime := parse_anime(m))),
-                        key=lambda item: universe_order(item[0]))
-    candidate_ids = {anime.anilist_id for anime, _ in candidates}
-    movies = {anime.anilist_id for anime, _ in candidates if anime.movie}
-    kept, skipped = set(kept), set(skipped)
-    steps, dropped = [], []
-    for anime, m in candidates:
-        edges = [edge for edge in (m.get("relations") or {}).get("edges") or [] if isinstance(edge, dict)
-                 and isinstance(edge.get("node"), dict) and isinstance(edge["node"].get("id"), int)]
-        alternatives = {edge["node"]["id"] for edge in edges if edge.get("relationType") == "ALTERNATIVE"} & kept
-        before = {edge["node"]["id"] for edge in edges if edge.get("relationType") == "PREQUEL"}
-        before &= candidate_ids | kept | skipped  # un clip qui relie deux saisons n'est pas une étape
-        # Une vraie série qui reprend des films les prolonge (Dragon Ball Super, après Kami to Kami et Fukkatsu no
-        # « F ») : gardée. Une version TV courte d'un film (Mugen Ressha-hen en 7 épisodes) reste un doublon.
-        extends = not anime.movie and (anime.episodes or 0) > SHORT_SERIES and alternatives <= movies
-        # Tiré d'une étape gardée (lien « PARENT ») sans en suivre une déjà gardée : films de montage de Gundam
-        # (1981-82), récap. Écarté, mais « couvert » par l'étape d'origine : ce qui le suit (Z Gundam, après le film
-        # III) reste une vraie suite. AniList met aussi « PARENT » sur un vrai film nouveau, comme Kara no Kyoukai:
-        # Mirai Fukuin ; lui suit une étape gardée (Shuushou), sortie avant : il est gardé.
-        derived = {edge["node"]["id"] for edge in edges if edge.get("relationType") == "PARENT"} & kept
-        if derived and not before & kept:
-            dropped.append(anime)
-        elif (alternatives and not extends) or (before and before <= skipped):
-            skipped.add(anime.anilist_id)
-            dropped.append(anime)
-        else:
-            kept.add(anime.anilist_id)
-            steps.append(anime)
-    # Clips rencontrés (ils peuvent relier des saisons) : écartés eux aussi, pour que la vérification quotidienne ne
-    # les prenne pas chaque jour pour une suite inconnue.
-    dropped += [anime for m in media.values() if m.get("format") not in STEP_FORMATS and (anime := parse_anime(m))]
-    return steps[:MAX_UNIVERSE_STEPS], dropped
+def describe_media(anime: Anime, m: dict, members: set[int]) -> str:
+    """Ligne d'une étape possible pour le tri de Claude (voir PresenceManager.main_story) : identifiant, titre, format,
+    sortie, épisodes, et ses liens AniList vers les autres animes de la liste (members), comme « SUMMARY 81 » (81 en
+    est un résumé)."""
+    released = anime.released
+    when = (f"{released[0]}-{released[1]:02d}" if released[1] else str(released[0])) if released else "date inconnue"
+    count = "film" if m.get("format") == "MOVIE" else (f"{anime.episodes} épisode{'s' if anime.episodes > 1 else ''}"
+                                                      if anime.episodes else "épisodes inconnus")
+    links = [f"{relation} {other}" for relation, other in edges(m) if other in members and other != anime.anilist_id]
+    line = f"- {anime.anilist_id} : {anime.title} ({m.get('format')}, {when}, {count})"
+    return f"{line} ; liens : {', '.join(links)}" if links else line
 
 
 def universe_order(anime: Anime) -> tuple:
@@ -295,17 +271,14 @@ class PresenceSources:
         return media
 
     @staticmethod
-    async def fetch_universe(start: int, kept: set[int] = frozenset(), skipped: set[int] = frozenset()
-                             ) -> tuple[list[Anime], list[Anime], set[int]]:
+    async def fetch_universe(start: int, kept: set[int] = frozenset(), skipped: set[int] = frozenset()) -> Universe:
         """Univers d'un anime : tout ce qui s'y rattache par les liens « suite » et « précédent », de proche en proche
-        (une requête par niveau). Les animes déjà dans l'historique
-        (kept : ses
-        étapes, skipped : ceux qu'il a écartés) ne sont pas relus.
+        (une requête par niveau). Les animes déjà dans l'historique (kept : ses étapes, skipped : ceux qu'il a
+        écartés) ne sont pas relus.
 
-        Renvoie (étapes, écartés, étapes connues auxquelles il se rattache). Les étapes sont les séries et films sortis
-        (STEP_FORMATS), dans l'ordre de sortie ; sont écartés (voir universe_steps) les versions alternatives d'une étape
-        gardée, comme la version TV du film Mugen Ressha-hen (Kimetsu no Yaiba) ou Dragon Ball Kai, remontage de
-        Dragon Ball Z. Lève SourceError."""
+        Les étapes possibles sont les animes sortis des formats STEP_FORMATS, dans l'ordre de sortie : Claude en
+        écarte ensuite les résumés, remontages et autres doublons (voir PresenceManager.main_story), d'après les
+        lignes qui les décrivent. Lève SourceError."""
         media: dict[int, dict] = {}
         linked: set[int] = set()
         asked: set[int] = set()
@@ -328,8 +301,15 @@ class PresenceSources:
                                 and other not in following:
                             following.append(other)
                 frontier = following
-        steps, dropped = universe_steps(media, kept, skipped)
-        return steps, dropped, linked
+        found = [(anime, m) for m in media.values() if (anime := parse_anime(m))]
+        candidates = sorted(((anime, m) for anime, m in found if m.get("format") in STEP_FORMATS),
+                            key=lambda item: universe_order(item[0]))
+        # Liens donnés à Claude : seulement vers ce qu'il voit (étapes possibles et animes connus de l'historique).
+        members = {anime.anilist_id for anime, _ in candidates} | set(kept) | set(skipped)
+        return Universe(candidates=[anime for anime, _ in candidates],
+                        clips=[anime for anime, m in found if m.get("format") not in STEP_FORMATS],
+                        linked=linked,
+                        lines={anime.anilist_id: describe_media(anime, m, members) for anime, m in candidates})
 
     @staticmethod
     async def fetch_links(ids: list[int]) -> set[int]:

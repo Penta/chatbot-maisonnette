@@ -13,7 +13,7 @@ from zoneinfo import ZoneInfo
 from bot.anime_history import AnimeHistory
 from bot.presence import Kind, PresenceManager, Status, format_duration
 from bot.presence_sources import (DEEZER_TRACKS_URL, MAX_UNIVERSE_REQUESTS, Anime, PresenceSources, SourceError,
-                                  Track)
+                                  Track, Universe)
 
 UTC = timezone.utc
 PARIS = ZoneInfo("Europe/Paris")
@@ -38,7 +38,14 @@ def make_manager(folder: Path, night=None, weights=None) -> PresenceManager:
         deezer_playlists=(),
         presence_night=night, presence_speed=1.0, timezone=PARIS,
     )
-    return PresenceManager(SimpleNamespace(), SimpleNamespace(), settings)
+    # Claude, pour le tri des univers (voir MainStoryTest) : sans réponse par défaut, tout est gardé.
+    claude = SimpleNamespace(main_story=mock.AsyncMock(return_value=None))
+    return PresenceManager(SimpleNamespace(), claude, settings)
+
+
+def universe(*candidates: Anime, linked=frozenset()) -> Universe:
+    """Univers tel que PresenceSources.fetch_universe le rend, sans clip."""
+    return Universe(list(candidates), [], set(linked), {a.anilist_id: f"- {a.anilist_id} : {a.title}" for a in candidates})
 
 
 def paris(*args) -> datetime:
@@ -300,10 +307,11 @@ def media(anilist_id: int, title: str, form: str, year: int, *edges: tuple[str, 
 
 
 class UniverseTest(unittest.IsolatedAsyncioTestCase):
-    """Univers d'un anime sur AniList : tout ce qui se suit, dans l'ordre de sortie, sans doublons."""
+    """Univers d'un anime sur AniList : tout ce qui se suit, dans l'ordre de sortie, décrit pour le tri de Claude."""
 
     async def universe(self, start: int, *graph: dict, kept=frozenset(), skipped=frozenset()):
-        """(titres des étapes, titres écartés, étapes connues reliées) ; self.requests : identifiants demandés."""
+        """(titres des étapes possibles, titres des clips, étapes connues reliées) ; self.lines : lignes pour Claude,
+        self.requests : identifiants demandés."""
         by_id = {m["id"]: m for m in graph}
         self.requests = []
 
@@ -311,100 +319,62 @@ class UniverseTest(unittest.IsolatedAsyncioTestCase):
             self.requests.append(list(ids))
             return [by_id[i] for i in ids if i in by_id]
         with mock.patch.object(PresenceSources, "fetch_media", fetch_media):
-            steps, dropped, linked = await PresenceSources.fetch_universe(start, set(kept), set(skipped))
-        return [a.title for a in steps], [a.title for a in dropped], linked
+            found = await PresenceSources.fetch_universe(start, set(kept), set(skipped))
+        self.lines = found.lines
+        return [a.title for a in found.candidates], [a.title for a in found.clips], found.linked
 
     async def test_starts_from_any_step_in_release_order(self):
         # Shingeki no Kyojin, tiré par sa saison 3 : l'univers commence par la saison 1. Une requête par niveau.
-        steps, dropped, _ = await self.universe(
+        steps, clips, _ = await self.universe(
             3, media(1, "S1", "TV", 2013, ("SEQUEL", 2)), media(2, "S2", "TV", 2017, ("PREQUEL", 1), ("SEQUEL", 3)),
             media(3, "S3", "TV", 2018, ("PREQUEL", 2)))
-        self.assertEqual((steps, dropped), (["S1", "S2", "S3"], []))
+        self.assertEqual((steps, clips), (["S1", "S2", "S3"], []))
         self.assertEqual(self.requests, [[3], [2], [1]])
 
-    async def test_alternative_version_skipped(self):
-        # Kimetsu no Yaiba (liens réels d'AniList) : le film, pas sa version TV qui raconte la même chose.
-        steps, dropped, _ = await self.universe(
+    async def test_every_possible_step_described_with_its_links(self):
+        # Kimetsu no Yaiba (liens réels d'AniList) : le film et sa version TV sont tous deux proposés à Claude, avec
+        # le lien qui dit qu'ils racontent la même chose. C'est lui qui écarte le doublon (voir MainStoryTest).
+        steps, _, _ = await self.universe(
             101922,
-            media(101922, "Kimetsu no Yaiba", "TV", 2019, ("SEQUEL", 112151), ("SEQUEL", 129874)),
+            media(101922, "Kimetsu no Yaiba", "TV", 2019, ("SEQUEL", 112151), ("SEQUEL", 129874), ("SOURCE", 87216),
+                  episodes=26),
             media(112151, "Mugen Ressha-hen", "MOVIE", 2020, ("PREQUEL", 101922), ("ALTERNATIVE", 129874),
                   ("SEQUEL", 142329), episodes=1),
             media(129874, "Mugen Ressha-hen (TV)", "TV", 2021, ("PREQUEL", 101922), ("ALTERNATIVE", 112151),
                   ("SEQUEL", 142329), episodes=7),
             media(142329, "Yuukaku-hen", "TV", 2022, ("PREQUEL", 112151), ("PREQUEL", 129874), episodes=11))
-        self.assertEqual(steps, ["Kimetsu no Yaiba", "Mugen Ressha-hen", "Yuukaku-hen"])
-        self.assertEqual(dropped, ["Mugen Ressha-hen (TV)"])
+        self.assertEqual(steps, ["Kimetsu no Yaiba", "Mugen Ressha-hen", "Mugen Ressha-hen (TV)", "Yuukaku-hen"])
+        self.assertEqual(self.lines[112151], "- 112151 : Mugen Ressha-hen (MOVIE, 2020-01, film) ; liens : "
+                                             "PREQUEL 101922, ALTERNATIVE 129874, SEQUEL 142329")
+        # Le manga (SOURCE), absent de la liste, n'est pas cité.
+        self.assertEqual(self.lines[101922], "- 101922 : Kimetsu no Yaiba (TV, 2019-01, 26 épisodes) ; liens : "
+                                             "SEQUEL 112151, SEQUEL 129874")
 
-    async def test_series_extending_movies_kept(self):
-        # Dragon Ball Super (131 épisodes) reprend les films Kami to Kami et Fukkatsu no « F », sortis avant : gardé,
-        # comme Broly qui le suit. Une version TV courte d'un film reste un doublon (voir le test de Kimetsu).
-        steps, dropped, _ = await self.universe(
-            1,
-            media(1, "Kami to Kami", "MOVIE", 2013, ("SEQUEL", 2), episodes=1),
-            media(2, "Fukkatsu no F", "MOVIE", 2015, ("PREQUEL", 1), ("ALTERNATIVE", 3), ("SEQUEL", 3), episodes=1),
-            media(3, "Dragon Ball Super", "TV", 2016, ("ALTERNATIVE", 1), ("ALTERNATIVE", 2), ("PREQUEL", 2),
-                  ("SEQUEL", 4), episodes=131),
-            media(4, "Broly", "MOVIE", 2018, ("PREQUEL", 3), episodes=1))
-        self.assertEqual((steps, dropped), (["Kami to Kami", "Fukkatsu no F", "Dragon Ball Super", "Broly"], []))
-
-    async def test_compilation_films_skipped_without_their_sequel(self):
-        # Gundam (liens réels d'AniList) : les films de montage I à III (1981-82) sont tirés de la série de 1979
-        # (« PARENT »). Écartés, mais Z Gundam, qui suit le film III, reste une vraie suite.
-        steps, dropped, _ = await self.universe(
-            80,
-            media(80, "Gundam", "TV", 1979, ("SEQUEL", 81), episodes=43),
-            media(81, "Gundam I", "MOVIE", 1981, ("PARENT", 80), ("SEQUEL", 82), episodes=1),
-            media(82, "Gundam II", "MOVIE", 1981, ("PARENT", 80), ("PREQUEL", 81), ("SEQUEL", 83), episodes=1),
-            media(83, "Gundam III", "MOVIE", 1982, ("PARENT", 80), ("PREQUEL", 82), ("SEQUEL", 85), episodes=1),
-            media(85, "Z Gundam", "TV", 1985, ("PREQUEL", 83), episodes=50))
-        self.assertEqual(steps, ["Gundam", "Z Gundam"])
-        self.assertEqual(dropped, ["Gundam I", "Gundam II", "Gundam III"])
-
-    async def test_new_film_after_a_kept_step_kept_despite_its_parent(self):
-        # Kara no Kyoukai: Mirai Fukuin (liens réels) : « PARENT » du film 7, mais suite de Shuushou, déjà gardé.
-        steps, _, _ = await self.universe(
-            7,
-            media(7, "Satsujin Kousatsu (Kou)", "MOVIE", 2009, ("SEQUEL", 8), episodes=1),
-            media(8, "Shuushou", "OVA", 2011, ("PREQUEL", 7), ("SEQUEL", 9), episodes=1),
-            media(9, "Mirai Fukuin", "MOVIE", 2013, ("PREQUEL", 8), ("PARENT", 7), episodes=1))
-        self.assertEqual(steps, ["Satsujin Kousatsu (Kou)", "Shuushou", "Mirai Fukuin"])
-
-    async def test_branch_of_a_skipped_version_skipped(self):
-        # Fate : une seule version de l'histoire, la première sortie ; Unlimited Blade Works et sa suite sont écartés.
-        steps, dropped, _ = await self.universe(
-            10087,
-            media(356, "Fate/stay night", "TV", 2006, ("PREQUEL", 11741)),
-            media(10087, "Fate/Zero", "TV", 2011, ("SEQUEL", 11741)),
-            media(11741, "Fate/Zero 2nd Season", "TV", 2012, ("PREQUEL", 10087), ("SEQUEL", 356), ("SEQUEL", 19603)),
-            media(19603, "UBW", "TV", 2014, ("PREQUEL", 11741), ("ALTERNATIVE", 356), ("SEQUEL", 20792)),
-            media(20792, "UBW 2nd Season", "TV", 2015, ("PREQUEL", 19603)))
-        self.assertEqual(steps, ["Fate/stay night", "Fate/Zero", "Fate/Zero 2nd Season"])
-        self.assertEqual(dropped, ["UBW", "UBW 2nd Season"])
-
-    async def test_ova_on_the_main_story_watched(self):
-        # Zoku Owarimonogatari : une OVA reliée comme suite est sur la trame, regardée à son tour de sortie.
-        steps, dropped, _ = await self.universe(
+    async def test_ova_on_the_main_story_listed(self):
+        # Zoku Owarimonogatari : une OVA reliée comme suite est une étape possible, à son tour de sortie.
+        steps, clips, _ = await self.universe(
             2, media(1, "S1", "TV", 2018, ("SEQUEL", 5)), media(5, "OVA", "OVA", 2019, ("PREQUEL", 1), ("SEQUEL", 2)),
             media(2, "S2", "TV", 2021, ("PREQUEL", 5)))
-        self.assertEqual((steps, dropped), (["S1", "OVA", "S2"], []))
+        self.assertEqual((steps, clips), (["S1", "OVA", "S2"], []))
 
-    async def test_special_ending_watched(self):
+    async def test_special_ending_listed(self):
         # Shingeki no Kyojin : sa fin, The Final Season - Kanketsu-hen, est un épisode spécial relié comme suite.
         steps, _, _ = await self.universe(
             1, media(1, "The Final Season Part 2", "TV", 2022, ("SEQUEL", 2)),
             media(2, "Kanketsu-hen", "SPECIAL", 2023, ("PREQUEL", 1), episodes=2))
         self.assertEqual(steps, ["The Final Season Part 2", "Kanketsu-hen"])
+        self.assertEqual(self.lines[2], "- 2 : Kanketsu-hen (SPECIAL, 2023-01, 2 épisodes) ; liens : PREQUEL 1")
 
-    async def test_music_video_links_seasons_without_being_watched(self):
-        # Un clip musical relie parfois deux saisons sans être regardé. Écarté : retenu comme tel, la vérification
-        # quotidienne ne le prend pas chaque jour pour une suite inconnue.
-        steps, dropped, _ = await self.universe(
+    async def test_music_video_links_seasons_without_being_a_step(self):
+        # Un clip musical relie parfois deux saisons sans être regardé. Écarté d'office : retenu comme tel, la
+        # vérification quotidienne ne le prend pas chaque jour pour une suite inconnue.
+        steps, clips, _ = await self.universe(
             2, media(1, "S1", "TV", 2018, ("SEQUEL", 5)),
             media(5, "Clip", "MUSIC", 2019, ("PREQUEL", 1), ("SEQUEL", 2), episodes=1),
             media(2, "S2", "TV", 2021, ("PREQUEL", 5)))
-        self.assertEqual((steps, dropped), (["S1", "S2"], ["Clip"]))
+        self.assertEqual((steps, clips), (["S1", "S2"], ["Clip"]))
 
-    async def test_prequel_released_later_does_not_block(self):
+    async def test_prequel_released_later_listed_at_its_release(self):
         # Jujutsu Kaisen 0 (2021) raconte l'avant de la saison 1 (2020) : regardé à son tour de sortie.
         steps, _, _ = await self.universe(
             1, media(1, "JJK", "TV", 2020, ("PREQUEL", 2), ("SEQUEL", 3)),
@@ -424,15 +394,13 @@ class UniverseTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(steps, ["S1"])
 
     async def test_known_animes_not_fetched_again(self):
-        # Une saison 4 sortie depuis : l'univers connu n'est pas relu, elle s'y rattache par la saison 3.
+        # Une saison 4 sortie depuis : l'univers connu n'est pas relu, elle s'y rattache par la saison 3. Ses liens
+        # vers ce qui est déjà trié restent dans sa ligne : Claude en connaît la liste (voir MainStoryTest).
         steps, _, linked = await self.universe(4, media(4, "S4", "TV", 2026, ("PREQUEL", 3), ("PREQUEL", 9)),
                                                kept={3}, skipped={9})
         self.assertEqual((steps, linked), (["S4"], {3}))
         self.assertEqual(self.requests, [[4]])
-
-    async def test_alternative_of_a_known_step_skipped(self):
-        steps, dropped, _ = await self.universe(5, media(5, "Remontage", "TV", 2009, ("ALTERNATIVE", 3)), kept={3})
-        self.assertEqual((steps, dropped), ([], ["Remontage"]))
+        self.assertTrue(self.lines[4].endswith("liens : PREQUEL 3, PREQUEL 9"))
 
     async def test_request_limit(self):
         chain = [media(i, f"S{i}", "TV", 2000 + i, ("PREQUEL", i - 1)) for i in range(1, 30)]
@@ -446,6 +414,78 @@ class UniverseTest(unittest.IsolatedAsyncioTestCase):
             return graph
         with mock.patch.object(PresenceSources, "fetch_media", fetch_media):
             self.assertEqual(await PresenceSources.fetch_links([1]), {2})
+
+
+class MainStoryTest(unittest.IsolatedAsyncioTestCase):
+    """Claude garde l'histoire principale d'un univers ; AniList ne dit pas ce qui est un résumé ou un remontage."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.manager = make_manager(Path(self._tmp.name))
+        self.history = self.manager.anime_history
+        # Gundam : la série, un film de montage tiré d'elle, puis Z Gundam.
+        self.gundam = [Anime("Gundam", 43, 24, anilist_id=80, released=(1979, 4, 7)),
+                       Anime("Gundam I", 1, 137, movie=True, anilist_id=81, released=(1981, 3, 14)),
+                       Anime("Z Gundam", 50, 24, anilist_id=85, released=(1985, 3, 2))]
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    async def add(self, found: Universe, answer) -> str | None:
+        self.manager.claude.main_story = mock.AsyncMock(return_value=answer)
+        with mock.patch.object(PresenceSources, "fetch_universe", mock.AsyncMock(return_value=found)):
+            return await self.manager.add_universe(found.candidates[0].anilist_id if found.candidates else 1)
+
+    async def test_claude_drops_recaps_and_remakes(self):
+        with self.assertLogs("chatbot.presence", "INFO") as logs:
+            key = await self.add(universe(*self.gundam), [80, 85])
+        self.assertEqual(self.history.universes(), {key: ["Gundam", "Z Gundam"]})
+        self.assertTrue(self.history.series["Gundam I"]["skip"])  # retenu : plus jamais tiré
+        self.assertIn("écarté(s) par Claude (résumés, remontages…) : Gundam I", "\n".join(logs.output))
+        lines, known = self.manager.claude.main_story.await_args.args
+        self.assertEqual(lines, ["- 80 : Gundam", "- 81 : Gundam I", "- 85 : Z Gundam"])
+        self.assertEqual(known, [])
+
+    async def test_identifier_outside_the_list_ignored(self):
+        key = await self.add(universe(*self.gundam), [80, 85, 999])
+        self.assertEqual(self.history.universes()[key], ["Gundam", "Z Gundam"])
+
+    async def test_claude_unavailable_keeps_everything_in_release_order(self):
+        key = await self.add(universe(*self.gundam), None)
+        self.assertEqual(self.history.universes()[key], ["Gundam", "Gundam I", "Z Gundam"])
+
+    async def test_everything_dropped_from_a_new_universe_is_a_wrong_answer(self):
+        with self.assertLogs("chatbot.presence", "WARNING"):
+            key = await self.add(universe(*self.gundam), [])
+        self.assertEqual(self.history.universes()[key], ["Gundam", "Gundam I", "Z Gundam"])
+
+    async def test_single_new_anime_not_sorted(self):
+        await self.add(universe(self.gundam[0]), [])
+        self.manager.claude.main_story.assert_not_awaited()
+        self.assertEqual(self.history.universes(), {"Gundam": ["Gundam"]})
+
+    async def test_growing_universe_sorted_with_what_is_known(self):
+        # Un nouveau film de montage relié à un univers connu : Claude sait ce qui est déjà gardé ou écarté, et
+        # peut l'écarter même s'il est seul.
+        self.history.add_universe([self.gundam[0], self.gundam[2]], [self.gundam[1]])
+        recap = Anime("Gundam: Cucuruz Doan", 1, 110, movie=True, anilist_id=90, released=(2022, 6, 3))
+        await self.add(universe(recap, linked={80}), [])
+        _, known = self.manager.claude.main_story.await_args.args
+        self.assertEqual(known, ["- 80 : Gundam (1979) : gardé", "- 81 : Gundam I (1981) : écarté",
+                                 "- 85 : Z Gundam (1985) : gardé"])
+        self.assertTrue(self.history.series[recap.title]["skip"])
+        self.assertEqual(self.history.universes()["Gundam"], ["Gundam", "Z Gundam"])
+
+    async def test_step_drawn_alone_not_sorted_again(self):
+        # Tiré seul quand AniList ne répondait pas, puis décrit : il est déjà regardé, Claude le sait.
+        self.history.add_universe([self.gundam[2]], discovered=False)
+        with self.assertLogs("chatbot.presence", "INFO") as logs:
+            await self.add(universe(self.gundam[2], self.gundam[0], self.gundam[1]), [80])
+        lines, known = self.manager.claude.main_story.await_args.args
+        self.assertEqual(lines, ["- 80 : Gundam", "- 81 : Gundam I"])
+        self.assertEqual(known, ["- 85 : Z Gundam (1985) : gardé"])
+        self.assertNotIn("Z Gundam", " ".join(line for line in logs.output if "écarté" in line))
+        self.assertEqual(self.history.universes()["Z Gundam"], ["Gundam", "Z Gundam"])
 
 
 class DrawAnimeTest(unittest.IsolatedAsyncioTestCase):
@@ -480,7 +520,7 @@ class DrawAnimeTest(unittest.IsolatedAsyncioTestCase):
     async def test_new_universe_starts_at_its_first_step(self):
         # Tiré par sa saison 3 : découvert sur AniList, l'univers commence par la saison 1.
         seasons = [Anime(f"Saison {i}", 12, 24, anilist_id=i, released=(2010 + i, 1, 1)) for i in (1, 2, 3)]
-        fetch = mock.AsyncMock(return_value=(seasons, [], set()))
+        fetch = mock.AsyncMock(return_value=universe(*seasons))
         with mock.patch.object(PresenceSources, "fetch_universe", fetch):
             program = await self.draw(seasons[2])
         fetch.assert_awaited_once_with(3, set(), set())
@@ -510,7 +550,7 @@ class DrawAnimeTest(unittest.IsolatedAsyncioTestCase):
     async def test_music_video_drawn_skipped_and_universe_started(self):
         # Un clip musical du top n'est pas une étape : son univers commence, et il n'est plus tiré.
         season = Anime("Saison 1", 12, 24, anilist_id=1, released=(2018, 1, 1))
-        fetch = mock.AsyncMock(return_value=([season], [], set()))
+        fetch = mock.AsyncMock(return_value=universe(season))
         with mock.patch.object(PresenceSources, "fetch_universe", fetch):
             program = await self.draw(Anime("Clip", 1, 4, anilist_id=5))
         self.assertEqual(program[0].title, "Saison 1")
@@ -651,7 +691,7 @@ class CheckAnimeTest(unittest.IsolatedAsyncioTestCase):
         """PresenceSources sans réseau : fetch_anime_by_ids, fetch_links, fetch_universe remplacés (vides par défaut)."""
         defaults = {"fetch_anime_by_ids": mock.AsyncMock(return_value=[]),
                     "fetch_links": mock.AsyncMock(return_value=set()),
-                    "fetch_universe": mock.AsyncMock(return_value=([], [], set()))}
+                    "fetch_universe": mock.AsyncMock(return_value=universe())}
         self.fakes = {**defaults, **fakes}
         stack = contextlib.ExitStack()
         for name, fake in self.fakes.items():
@@ -668,7 +708,7 @@ class CheckAnimeTest(unittest.IsolatedAsyncioTestCase):
     async def test_sequel_released_since_joins_its_universe(self):
         sequel = Anime("Saison suivante", 12, 24, anilist_id=102, released=(2027, 1, 1))
         with self.patched(fetch_links=mock.AsyncMock(return_value={101, 102}),
-                          fetch_universe=mock.AsyncMock(return_value=([sequel], [], {101}))), \
+                          fetch_universe=mock.AsyncMock(return_value=universe(sequel, linked={101}))), \
                 self.assertLogs("chatbot.presence", "INFO"):
             await self.manager.check_anime()
         self.fakes["fetch_links"].assert_awaited_once_with([101])
@@ -679,7 +719,7 @@ class CheckAnimeTest(unittest.IsolatedAsyncioTestCase):
         # AniList injoignable au tirage de la saison 3 : l'univers est découvert, saisons d'avant comprises.
         seasons = [Anime(f"S{i}", 12, 24, anilist_id=i, released=(2010 + i, 1, 1)) for i in (1, 2, 3)]
         self.history.add_universe([seasons[2]], discovered=False)
-        with self.patched(fetch_universe=mock.AsyncMock(return_value=(seasons, [], set()))):
+        with self.patched(fetch_universe=mock.AsyncMock(return_value=universe(*seasons))):
             await self.manager.check_anime()
         self.assertEqual(self.history.next_step("S3", []), (seasons[0], 1))
         self.assertEqual(self.history.to_discover(), [])

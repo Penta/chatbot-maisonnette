@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import re
 from collections.abc import Callable
@@ -21,7 +22,8 @@ from .memory import (MAX_LINE_LENGTH, MAX_NICKNAME_LENGTH, MAX_NICKNAMES, MEMORY
 from .models import cache_read_ratio, thinking_off
 from .own_messages import MAX_MESSAGE_ACTIONS, OWN_MESSAGES_TOOL, OwnMessages
 from .prompts import (CODE_NOTE, CUSTOM_STATUS_PROMPT, CUSTOM_STATUS_REQUESTS, DEFAULT_PERSONALITY, EMOJI_NOTE,
-                      GROUP_NOTE, MEMBER_MEMORY_NOTE, MEMORY_NOTE, OUTPUT_NOTE, PRESENCE_NOTE, TOOL_NOTE, WEB_NOTE)
+                      GROUP_NOTE, MEMBER_MEMORY_NOTE, MEMORY_NOTE, OUTPUT_NOTE, PRESENCE_NOTE, TOOL_NOTE,
+                      UNIVERSE_KNOWN, UNIVERSE_PROMPT, WEB_NOTE)
 from .text_utils import strip_reasoning
 
 logger = logging.getLogger("chatbot.claude")
@@ -35,6 +37,14 @@ REFUSAL_ERROR = "Je ne peux pas répondre à ce message."
 # Ajouté quand la conversation gardée en mémoire est peut-être en cause : elle ferait refuser aussi les suivants.
 REFUSAL_RESET_HINT = ("Si je refuse aussi les suivants, un administrateur peut vider ma mémoire de la conversation "
                       "avec `/reset`.")
+
+# Réponse imposée au tri d'un univers d'anime (voir main_story) : les identifiants à garder, rien d'autre.
+UNIVERSE_SCHEMA = {
+    "type": "object",
+    "properties": {"garder": {"type": "array", "items": {"type": "integer"}}},
+    "required": ["garder"],
+    "additionalProperties": False,
+}
 
 # Nombre maximal de relances quand l'API met la réponse en pause pendant les recherches.
 MAX_CONTINUATIONS = 3
@@ -375,6 +385,41 @@ class ClaudeClient:
             logger.warning("Statut personnalisé inutilisable : %r", thought)
             return None
         return thought[:max_length]
+
+    async def main_story(self, candidates: list[str], known: list[str]) -> list[int] | None:
+        """Identifiants des animes de l'histoire principale d'un univers, parmi candidates (une ligne par anime,
+        voir describe_media) ; known : ce qui en est déjà trié. None si Claude ne répond pas, refuse ou répond hors
+        format (voir PresenceManager.main_story)."""
+        prompt = UNIVERSE_PROMPT.format(known=UNIVERSE_KNOWN.format(lines="\n".join(known)) if known else "",
+                                        candidates="\n".join(candidates))
+        params: dict = {
+            "model": self.settings.model,
+            "max_tokens": 4000,
+            "messages": [{"role": "user", "content": prompt}],
+            # Un tri que Claude connaît déjà, sans longue réflexion ; réponse au format imposé : une liste
+            # d'identifiants, sans texte autour.
+            "extra_body": {"output_config": {"effort": "low",
+                                             "format": {"type": "json_schema", "schema": UNIVERSE_SCHEMA}}},
+        }
+        if (off := thinking_off(self.settings.model)) is not None:
+            params["thinking"] = off
+        try:
+            response = await self._call(params)
+        except ClaudeError:
+            return None
+        self._log_usage([response])
+        text = self._final_text([response])
+        if response.stop_reason == "refusal":
+            self._log_refusal(response, "tri d'un univers d'anime", text)
+            return None
+        try:
+            ids = json.loads(text)["garder"]
+            if not isinstance(ids, list):
+                raise TypeError(type(ids).__name__)
+        except (ValueError, KeyError, TypeError) as exc:  # coupée (max_tokens) ou mal formée
+            logger.warning("Tri d'un univers d'anime : réponse inutilisable (%s).", exc)
+            return None
+        return [i for i in ids if isinstance(i, int) and not isinstance(i, bool)]
 
     async def _call(self, params: dict, attachments: set[str] | frozenset[str] = frozenset()):
         """Appel à l'API ; attachments : pièces jointes envoyées ("image", "pdf"), pour les messages d'erreur."""

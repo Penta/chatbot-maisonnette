@@ -10,11 +10,10 @@ fini reprend quand une suite sort. Un épisode ne compte comme vu que s'il est a
 PresenceManager._step) : après un /skip ou la nuit, il est repris.
 
 Gardé dans anime_history.json : une entrée par étape (titre → infos, épisodes vus, univers), et une entrée « écartée »
-pour ce qui ne se regarde pas (version alternative d'une étape, clip musical tiré du top), pour ne pas le tirer de
-nouveau. Les
-séries en diffusion sorties du top, les univers qu'AniList n'a pas pu décrire au tirage et la dernière étape de chaque
-univers sont revus chaque jour (voir PresenceManager.check_anime). Claude consulte le tout avec l'outil « mes_animes »
-(voir summary) quand on lui demande où il en est.
+pour ce qui ne se regarde pas (résumé, remontage ou autre doublon écarté par Claude, clip musical), pour ne pas le
+tirer de nouveau. Les séries en diffusion sorties du top, les univers qu'AniList n'a pas pu décrire au tirage et la
+dernière étape de chaque univers sont revus chaque jour (voir PresenceManager.check_anime). Claude consulte le tout
+avec l'outil « mes_animes » (voir summary) quand on lui demande où il en est.
 """
 
 from __future__ import annotations
@@ -86,6 +85,14 @@ class AnimeHistory:
         kept = {entry["id"] for entry in self.series.values() if entry["id"] is not None and not entry["skip"]}
         skipped = {entry["id"] for entry in self.series.values() if entry["id"] is not None and entry["skip"]}
         return kept, skipped
+
+    def members(self, ids: set[int]) -> list[tuple[Anime, bool]]:
+        """Animes des univers auxquels appartiennent ces identifiants AniList, dans l'ordre de sortie, avec True pour
+        un anime écarté : ce qui est déjà trié d'un univers qui s'agrandit (voir PresenceManager.main_story)."""
+        keys = {entry["universe"] for entry in self.series.values() if entry["id"] in ids and entry["universe"]}
+        found = [(self._stored(title), entry["skip"]) for title, entry in self.series.items()
+                 if entry["universe"] in keys]
+        return sorted(found, key=lambda item: universe_order(item[0]))
 
     def next_step(self, key: str, sources: list[Anime]) -> tuple[Anime, int] | None:
         """Étape à regarder dans cet univers et son premier épisode, ou None s'il est fini (ou à jour)."""

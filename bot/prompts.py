@@ -158,3 +158,20 @@ CUSTOM_STATUS_PROMPT = (
     "dans un statut : si tu veux un emoji, prends un emoji classique (Unicode).{recent} "
     "Réponds uniquement par ce statut, sans guillemets ni explication."
 )
+
+# Tri d'un univers d'anime (voir PresenceManager.main_story) : AniList donne les faits (ce qui est relié, sorti, combien
+# d'épisodes), Claude juge seulement ce qui fait partie de l'histoire principale. Il répond par des identifiants de la
+# liste (réponse au format imposé) : il ne peut rien inventer, et ce qui est sorti après ses connaissances est trié
+# comme le reste.
+UNIVERSE_PROMPT = (
+    "Voici des animes reliés entre eux sur AniList : ils forment un même univers. Pour chacun : identifiant, titre, "
+    "format, sortie, épisodes, et ses liens AniList vers les autres animes de la liste. Un lien « RELATION id » se "
+    "lit : l'anime id est la RELATION de celui-ci (SEQUEL : sa suite, PREQUEL : ce qui le précède, ALTERNATIVE : une "
+    "autre version, SUMMARY : un résumé, PARENT : l'œuvre dont il est tiré, SIDE_STORY : une histoire annexe)."
+    "{known}\n\nÀ trier :\n{candidates}\n\n"
+    "Garde ceux à regarder pour suivre l'histoire principale : saisons, films, OVA et épisodes spéciaux qui la "
+    "racontent ou la continuent. Écarte ce qui raconte de nouveau une histoire déjà gardée sans rien y ajouter "
+    "(résumé, film de montage, remontage, remake), et les à-côtés sans importance pour l'intrigue (épisode "
+    "récapitulatif, bonus, parodie). Réponds par les identifiants à garder, pris dans la liste « À trier »."
+)
+UNIVERSE_KNOWN = "\n\nDéjà triés, à ne pas redonner :\n{lines}"
