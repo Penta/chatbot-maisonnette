@@ -377,6 +377,14 @@ class UniverseTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(steps, ["The Final Season Part 2", "Kanketsu-hen"])
         self.assertEqual(self.lines[2], "- 2 : Kanketsu-hen (SPECIAL, 2023-01, 2 épisodes) ; liens : PREQUEL 1")
 
+    async def test_anime_without_format_yet_is_a_possible_step(self):
+        # Une suite sortie avant qu'AniList ne renseigne son format (vide pour bien des suites annoncées) : une étape
+        # possible, pas un clip écarté pour toujours.
+        steps, clips, _ = await self.universe(
+            1, media(1, "S1", "TV", 2020, ("SEQUEL", 2)), media(2, "S2", None, 2026, ("PREQUEL", 1)))
+        self.assertEqual((steps, clips), (["S1", "S2"], []))
+        self.assertTrue(self.lines[2].startswith("- 2 : S2 (format inconnu, 2026-01, 12 épisodes)"))
+
     async def test_music_video_links_seasons_without_being_a_step(self):
         # Un clip musical relie parfois deux saisons sans être regardé. Écarté d'office : retenu comme tel, la
         # vérification quotidienne ne le prend pas chaque jour pour une suite inconnue.

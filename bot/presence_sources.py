@@ -19,12 +19,13 @@ ANILIST_URL = "https://graphql.anilist.co"
 ANILIST_FIELDS = ("id title { romaji } format status episodes duration nextAiringEpisode { episode } "
                   "startDate { year month day } "
                   "relations { edges { relationType node { id format startDate { year month day } } } }")
-# Formats des étapes possibles d'un univers (voir fetch_universe) : séries et films (comme celui de Kimetsu no Yaiba
-# entre deux saisons), OVA et épisodes spéciaux. Zoku Owarimonogatari est une OVA, la fin de Shingeki no Kyojin (The
-# Final Season - Kanketsu-hen) deux épisodes spéciaux. Seuls les clips musicaux ne sont jamais regardés. Parmi ces
-# étapes possibles, Claude écarte ensuite les résumés, remontages et autres doublons (voir
+# Format AniList des clips musicaux, jamais regardés. Tout autre anime sorti d'un univers est une étape possible (voir
+# fetch_universe) : séries et films (comme celui de Kimetsu no Yaiba entre deux saisons), OVA et épisodes spéciaux
+# (Zoku Owarimonogatari est une OVA, la fin de Shingeki no Kyojin deux épisodes spéciaux), et un anime dont AniList
+# n'a pas encore renseigné le format : une suite annoncée l'a souvent vide, et peut sortir avant qu'il le soit.
+# Parmi ces étapes possibles, Claude écarte ensuite les résumés, remontages et autres doublons (voir
 # PresenceManager.main_story).
-STEP_FORMATS = ("TV", "TV_SHORT", "ONA", "OVA", "SPECIAL", "MOVIE")
+CLIP_FORMAT = "MUSIC"
 # Liens qui font un univers : la trame principale. Les spin-offs, histoires annexes, parodies ou récaps (« SIDE_STORY »,
 # « SPIN_OFF », « SUMMARY »…) n'en font pas partie : Detective Conan ou Fate entraîneraient sinon des dizaines d'entrées.
 UNIVERSE_RELATIONS = ("PREQUEL", "SEQUEL")
@@ -86,7 +87,7 @@ class Anime:
 @dataclass
 class Universe:
     """Univers d'un anime lu sur AniList (voir PresenceSources.fetch_universe), avant le tri de Claude."""
-    candidates: list[Anime]  # étapes possibles (STEP_FORMATS), dans l'ordre de sortie
+    candidates: list[Anime]  # étapes possibles (tout sauf les clips), dans l'ordre de sortie
     clips: list[Anime]       # clips musicaux rencontrés : jamais des étapes
     linked: set[int]         # étapes connues de l'historique auxquelles il se rattache
     lines: dict[int, str]    # description de chaque étape possible, pour Claude (voir describe_media)
@@ -201,7 +202,7 @@ def describe_media(anime: Anime, m: dict, members: set[int]) -> str:
     count = "film" if m.get("format") == "MOVIE" else (f"{anime.episodes} épisode{'s' if anime.episodes > 1 else ''}"
                                                       if anime.episodes else "épisodes inconnus")
     links = [f"{relation} {other}" for relation, other in edges(m) if other in members and other != anime.anilist_id]
-    line = f"- {anime.anilist_id} : {anime.title} ({m.get('format')}, {when}, {count})"
+    line = f"- {anime.anilist_id} : {anime.title} ({m.get('format') or 'format inconnu'}, {when}, {count})"
     return f"{line} ; liens : {', '.join(links)}" if links else line
 
 
@@ -308,7 +309,7 @@ class PresenceSources:
         (une requête par niveau). Les animes déjà dans l'historique (kept : ses étapes, skipped : ceux qu'il a
         écartés) ne sont pas relus : ceux auxquels il se rattache sont dans Universe.linked.
 
-        Les étapes possibles sont les animes sortis des formats STEP_FORMATS, dans l'ordre de sortie : Claude en
+        Les étapes possibles sont les animes sortis, sauf les clips (CLIP_FORMAT), dans l'ordre de sortie : Claude en
         écarte ensuite les résumés, remontages et autres doublons (voir PresenceManager.main_story), d'après les
         lignes qui les décrivent. Lève SourceError."""
         media: dict[int, dict] = {}
@@ -333,12 +334,12 @@ class PresenceSources:
                             following.append(other)
                 frontier = following
         found = [(anime, m) for m in media.values() if (anime := parse_anime(m))]
-        candidates = sorted(((anime, m) for anime, m in found if m.get("format") in STEP_FORMATS),
+        candidates = sorted(((anime, m) for anime, m in found if m.get("format") != CLIP_FORMAT),
                             key=lambda item: universe_order(item[0]))
         # Liens donnés à Claude : seulement vers ce qu'il voit (étapes possibles et animes connus de l'historique).
         members = {anime.anilist_id for anime, _ in candidates} | set(kept) | set(skipped)
         return Universe(candidates=[anime for anime, _ in candidates],
-                        clips=[anime for anime, m in found if m.get("format") not in STEP_FORMATS],
+                        clips=[anime for anime, m in found if m.get("format") == CLIP_FORMAT],
                         linked=linked,
                         lines={anime.anilist_id: describe_media(anime, m, members) for anime, m in candidates})
 
