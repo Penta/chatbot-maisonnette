@@ -4,7 +4,7 @@ Un univers, c'est une série avec tout ce qui la suit ou la précède sur AniLis
 regardé dans l'ordre de sortie : tirer la saison 3 de Shingeki no Kyojin fait commencer l'univers par sa saison 1 (voir
 PresenceSources.fetch_universe et PresenceManager.choose_anime). Comme un vrai spectateur, il suit quelques univers à la
 fois (voir choose) : le plus souvent il en continue un (CONTINUE_CHANCE), sinon il en commence un nouveau, avec au plus
-MAX_IN_PROGRESS univers en cours, dont un seul de plus de LONG_SERIES épisodes en tout (One Piece, Dragon Ball). Un
+MAX_IN_PROGRESS univers en cours, dont un seul avec une série de plus de LONG_SERIES épisodes (One Piece, Naruto). Un
 univers fini n'est plus tiré ; une série en cours de diffusion revient quand de nouveaux épisodes sortent, et un univers
 fini reprend quand une suite sort. Un épisode ne compte comme vu que s'il est allé jusqu'au bout (voir
 PresenceManager._step) : après un /skip ou la nuit, il est repris.
@@ -33,7 +33,10 @@ logger = logging.getLogger("chatbot.presence")
 DEFAULT_EPISODES = 12  # épisodes disponibles quand AniList ne le précise pas
 CONTINUE_CHANCE = 2 / 3  # chances de continuer un univers en cours plutôt que d'en commencer un
 MAX_IN_PROGRESS = 3  # univers en cours au plus : au-delà, il en finit un avant d'en commencer un autre
-LONG_SERIES = 60  # épisodes au-delà desquels un univers est long : un seul en cours à la fois
+# Épisodes au-delà desquels une série est longue : un seul univers qui en contient une en cours à la fois. Compté
+# par série, pas sur tout l'univers : One Piece ne finit jamais, et en compter le total bloquerait Shingeki no
+# Kyojin ou My Hero Academia (des saisons courtes, mais plus de 60 épisodes en tout) tant qu'il est en cours.
+LONG_SERIES = 60
 HISTORY_SINCE = "décembre 2026"  # arrivée de cet historique : aucun suivi précis avant
 SHOWN_FINISHED = 10  # univers terminés (ou à jour) donnés par l'outil « mes_animes », les plus récents
 
@@ -115,8 +118,9 @@ class AnimeHistory:
         current = {anime.title: anime for anime in sources}
         ongoing = [(titles, step) for titles in self.universes().values() if (step := self._next(titles, current))]
         new = [anime for anime in sources if anime.title not in self.series]
-        if any(self._total(titles, current) > LONG_SERIES for titles, _ in ongoing):
-            # Sa taille d'univers n'est connue qu'après : seule celle de l'anime tiré compte ici.
+        if any(self._longest(titles, current) > LONG_SERIES for titles, _ in ongoing):
+            # Le reste de son univers n'est connu qu'après : seul l'anime tiré compte ici (un film de Dragon Ball
+            # tiré pendant One Piece passe donc, avec Dragon Ball Z dans son univers).
             new = [anime for anime in new if available(anime) <= LONG_SERIES]
         if ongoing and (len(ongoing) >= MAX_IN_PROGRESS or not new or random.random() < CONTINUE_CHANCE):
             return random.choice(ongoing)[1]
@@ -307,8 +311,8 @@ class AnimeHistory:
                 return anime, self.seen(title) + 1
         return None
 
-    def _total(self, titles: list[str], current: dict[str, Anime]) -> int:
-        return sum(available(self._anime(title, current)) for title in titles)
+    def _longest(self, titles: list[str], current: dict[str, Anime]) -> int:
+        return max(available(self._anime(title, current)) for title in titles)
 
     def _anime(self, title: str, current: dict[str, Anime]) -> Anime:
         """Infos à jour (liste d'AniList) quand l'étape y est encore : une série en diffusion a peut-être de nouveaux

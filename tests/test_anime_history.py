@@ -93,11 +93,12 @@ class ChooseTest(HistoryTestCase):
         self.assertEqual(self.choose([ONE_PIECE, NARUTO], continue_roll=0.99), (ONE_PIECE, 4))
         self.assertEqual(self.choose([ONE_PIECE, NARUTO, FRIEREN], continue_roll=0.99), (FRIEREN, None))
 
-    def test_long_universe_counts_all_its_steps(self):
-        # Trois saisons de 26 épisodes : 78 en tout, un univers long, même si chaque saison est courte.
+    def test_short_seasons_do_not_make_a_long_universe(self):
+        # Trois saisons de 26 épisodes (Shingeki no Kyojin) : 78 en tout, mais aucune série longue. Naruto reste
+        # possible : compter tout l'univers bloquerait, tant que One Piece dure, chaque grande franchise.
         self.history.add_universe([Anime(f"Saison {i}", 26, 24, anilist_id=200 + i, released=(2010 + i, 1, 1))
                                    for i in range(3)])
-        self.assertEqual(self.choose([NARUTO, FRIEREN], continue_roll=0.99), (FRIEREN, None))
+        self.assertEqual(self.choose([NARUTO], continue_roll=0.99), (NARUTO, None))
 
     def test_airing_series_comes_back_with_new_episodes(self):
         aired = Anime("Saison en cours", 6, 24, airing=True, anilist_id=30)
