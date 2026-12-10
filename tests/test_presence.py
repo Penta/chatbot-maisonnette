@@ -569,6 +569,24 @@ class DrawAnimeTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(program[0].title, "Saison 1")
         self.assertTrue(self.manager.anime_history.series["Clip"]["skip"])
 
+    async def test_skipped_anime_never_started(self):
+        # Trois tirages de suite tombent sur des récaps d'un univers déjà fini, que Claude écarte : le dernier n'est
+        # pas lancé pour autant (un écarté n'avance jamais), un autre anime du top l'est.
+        finished = Anime("Fini", 12, 24, anilist_id=100, released=(2010, 1, 1))
+        self.manager.anime_history.add_universe([finished])
+        self.manager.anime_history.watched("Fini", 12)
+        recaps = [Anime(f"Récap {i}", 1, 90, movie=True, anilist_id=i, released=(2020, i, 1)) for i in (1, 2, 3)]
+        fresh = Anime("Frieren", 28, 24)
+
+        async def fetch(anilist_id, kept, skipped):
+            return universe(recaps[anilist_id - 1], linked={100})
+        self.manager.claude.main_story = mock.AsyncMock(return_value=[])
+        with mock.patch.object(PresenceSources, "fetch_universe", mock.AsyncMock(side_effect=fetch)), \
+                mock.patch("bot.anime_history.random.choice", lambda seq: seq[0]), \
+                self.assertLogs("chatbot.presence", "INFO"):
+            program = await self.draw(*recaps, fresh)
+        self.assertEqual((program[0].title, program[0].episode), ("Frieren", 1))
+
     async def test_series_with_one_aired_episode_keeps_its_number(self):
         self.assertEqual(await self.draw(Anime("Nouvelle saison", 1, 24, airing=True)),
                          [Status(Kind.ANIME, title="Nouvelle saison", episode=1, episodes=1, airing=True)])

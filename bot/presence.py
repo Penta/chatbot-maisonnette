@@ -505,6 +505,14 @@ class PresenceManager:
                 self.anime_history.add_universe([], [anime], discovered=False)
             if key is not None and (step := self.anime_history.next_step(key, self.sources.anime)):
                 return step
+        if anime.title in self.anime_history.series:
+            # Plusieurs tirages sans rien à regarder : le dernier est déjà dans l'historique (écarté, ou relié à un
+            # univers fini). Jamais lancé tel quel : un écarté n'avance pas. Un univers en cours, sinon un autre anime
+            # du top encore inconnu, commencé seul.
+            if ongoing := self.anime_history.ongoing(self.sources.anime):
+                return random.choice(ongoing)
+            if fresh := [a for a in self.sources.anime if a.title not in self.anime_history.series]:
+                anime = random.choice(fresh)
         key = self.anime_history.add_universe([anime], discovered=False)
         return self.anime_history.next_step(key, self.sources.anime) or (anime, 1)
 
