@@ -8,6 +8,10 @@ Les versions les plus récentes sont en haut. Chaque entrée commence par un ré
 
 ## Version 5.20
 
+*Publiée le 11 décembre 2026*
+
+> **En bref :** une Rika qui a sa propre vie et s'en souvient, des animes suivis dans l'ordre d'un bout à l'autre de leur histoire, et des fiches de mémoire datées et allégées.
+
 ### Changements
 
 - **Rika ramène moins souvent son anime, son jeu ou sa musique du moment dans la conversation.**
