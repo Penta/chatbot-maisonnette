@@ -73,6 +73,15 @@ class ChooseTest(HistoryTestCase):
         self.watch(DANDADAN, *range(1, 13))
         self.assertEqual(self.choose([DANDADAN, FRIEREN], continue_roll=0.0), (FRIEREN, None))
 
+    def test_renamed_anime_is_not_a_new_one(self):
+        # Vu en entier, puis renommé sur AniList : le top le donne sous un autre titre, avec le même identifiant.
+        self.watch(FRIEREN, *range(1, 29))
+        renamed = Anime("Sousou no Frieren", 28, 24, anilist_id=10, released=(2023, 9, 29))
+        no_id = Anime("Sans identifiant", 12, 24)
+        self.assertEqual(self.history.unknown([renamed, FRIEREN, no_id, DANDADAN]), [no_id, DANDADAN])
+        with mock.patch("bot.anime_history.random.choice", lambda seq: seq[0]):
+            self.assertEqual(self.choose([renamed, DANDADAN], continue_roll=0.99), (DANDADAN, None))
+
     def test_episode_cut_short_is_watched_again(self):
         # Tiré mais coupé (/skip, nuit) : l'épisode n'est pas compté, l'univers reprend au même.
         self.watch(FRIEREN)

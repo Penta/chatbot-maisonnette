@@ -90,6 +90,13 @@ class AnimeHistory:
         skipped = {entry["id"] for entry in self.series.values() if entry["id"] is not None and entry["skip"]}
         return kept, skipped
 
+    def unknown(self, animes: list[Anime]) -> list[Anime]:
+        """Ceux de ces animes qui ne sont pas dans l'historique, ni comme étape ni comme écarté. Reconnus au titre et
+        à l'identifiant : AniList change parfois un titre, et un anime renommé serait revu depuis l'épisode 1."""
+        kept, skipped = self.known_ids()
+        return [anime for anime in animes
+                if anime.title not in self.series and anime.anilist_id not in kept | skipped]
+
     def members(self, ids: set[int]) -> list[tuple[Anime, bool]]:
         """Animes des univers auxquels appartiennent ces identifiants AniList, dans l'ordre de sortie, avec True pour
         un anime écarté : ce qui est déjà trié d'un univers qui s'agrandit (voir PresenceManager.main_story)."""
@@ -118,7 +125,7 @@ class AnimeHistory:
         univers, à découvrir sur AniList avant de le commencer (voir PresenceManager.choose_anime). sources : le top."""
         current = {anime.title: anime for anime in sources}
         ongoing = [(titles, step) for titles in self.universes().values() if (step := self._next(titles, current))]
-        new = [anime for anime in sources if anime.title not in self.series]
+        new = self.unknown(sources)
         if any(self._longest(titles, current) > LONG_SERIES for titles, _ in ongoing):
             # Le reste de son univers n'est connu qu'après : seul l'anime tiré compte ici. Une saison courte de Bleach
             # ou un film de Dragon Ball tirés pendant One Piece passent donc, avec Bleach ou Dragon Ball Z dans leur

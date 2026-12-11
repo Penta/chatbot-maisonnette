@@ -463,11 +463,9 @@ class PresenceManager:
         anime d'un univers nouveau : rien à trier. Claude injoignable ou réponse inutilisable : tout est gardé, dans
         l'ordre de sortie ; un doublon regardé de temps en temps ne gêne personne. linked : animes de
         l'historique auxquels l'univers se rattache, étapes ou écartés (suite d'un récap)."""
-        # Déjà dans l'historique (étape tirée seule avant d'être décrite, ou renommée depuis sur AniList, d'où aussi
-        # l'identifiant) : déjà trié, et gardé tel quel.
-        kept, skipped = self.anime_history.known_ids()
-        candidates = [anime for anime in universe.candidates
-                      if anime.title not in self.anime_history.series and anime.anilist_id not in kept | skipped]
+        # Déjà dans l'historique (étape tirée seule avant d'être décrite, ou renommée depuis sur AniList) : déjà trié,
+        # et gardé tel quel.
+        candidates = self.anime_history.unknown(universe.candidates)
         known = self.anime_history.members(linked)
         if not candidates or (len(candidates) == 1 and not known):
             return candidates, []
@@ -513,13 +511,13 @@ class PresenceManager:
                 break
             if key is not None and (step := self.anime_history.next_step(key, self.sources.anime)):
                 return step
-        if anime.title in self.anime_history.series:
+        if not self.anime_history.unknown([anime]):
             # Plusieurs tirages sans rien à regarder : le dernier est déjà dans l'historique (écarté, ou relié à un
             # univers fini). Jamais lancé tel quel : un écarté n'avance pas. Un univers en cours, sinon un autre anime
             # du top encore inconnu, commencé seul.
             if ongoing := self.anime_history.ongoing(self.sources.anime):
                 return random.choice(ongoing)
-            if fresh := [a for a in self.sources.anime if a.title not in self.anime_history.series]:
+            if fresh := self.anime_history.unknown(self.sources.anime):
                 anime = random.choice(fresh)
         key = self.anime_history.add_universe([anime], discovered=False)
         return self.anime_history.next_step(key, self.sources.anime) or (anime, 1)
