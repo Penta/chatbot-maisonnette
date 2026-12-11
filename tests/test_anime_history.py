@@ -171,6 +171,21 @@ class UniverseTest(HistoryTestCase):
         self.assertEqual(self.history.add_universe([SEASON_2], linked={129874}), key)
         self.assertEqual(self.history.universes(), {key: [SEASON_1.title, FILM.title, SEASON_2.title]})
 
+    def test_universes_found_to_be_one_are_merged(self):
+        # Saison 2 commencée seule (AniList injoignable au tirage), alors que la saison 1 et le film sont déjà vus :
+        # décrite plus tard, elle rejoint leur univers, écartés compris, sans perdre les épisodes vus.
+        recut = Anime("Kimetsu no Yaiba: Mugen Ressha-hen (TV)", 7, 24, anilist_id=129874, released=(2021, 10, 10))
+        key = self.history.add_universe([SEASON_1, FILM], [recut])
+        self.watch(FRIEREN, 1)
+        self.history.add_universe([SEASON_2], discovered=False)
+        self.history.watched(SEASON_2.title, 3)
+        self.assertEqual(self.history.add_universe([], linked={112151, 142329}), key)
+        self.assertEqual(self.history.universes(), {key: [SEASON_1.title, FILM.title, SEASON_2.title],
+                                                    FRIEREN.title: [FRIEREN.title]})
+        self.assertEqual(self.history.series[recut.title]["universe"], key)
+        self.assertEqual(self.history.seen(SEASON_2.title), 3)
+        self.assertEqual(self.history.to_discover(), [])  # ne sera plus redemandé à AniList chaque jour
+
     def test_known_steps_kept_as_they_are(self):
         self.watch(SEASON_1, 1, 2)
         self.history.add_universe(KIMETSU)

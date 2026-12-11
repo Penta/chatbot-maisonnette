@@ -5,9 +5,8 @@ regardé dans l'ordre de sortie : tirer la saison 3 de Shingeki no Kyojin fait c
 PresenceSources.fetch_universe et PresenceManager.choose_anime). Comme un vrai spectateur, il suit quelques univers à la
 fois (voir choose) : le plus souvent il en continue un (CONTINUE_CHANCE), sinon il en commence un nouveau, avec au plus
 MAX_IN_PROGRESS univers en cours, dont en principe un seul avec une série de plus de LONG_SERIES épisodes (One Piece,
-Naruto). Un
-univers fini n'est plus tiré ; une série en cours de diffusion revient quand de nouveaux épisodes sortent, et un univers
-fini reprend quand une suite sort. Un épisode ne compte comme vu que s'il est allé jusqu'au bout (voir
+Naruto). Un univers fini n'est plus tiré ; une série en cours de diffusion revient quand de nouveaux épisodes sortent,
+et un univers fini reprend quand une suite sort. Un épisode ne compte comme vu que s'il est allé jusqu'au bout (voir
 PresenceManager._step) : après un /skip ou la nuit, il est repris.
 
 Gardé dans anime_history.json : une entrée par étape (titre → infos, épisodes vus, univers), et une entrée « écartée »
@@ -150,13 +149,17 @@ class AnimeHistory:
                      discovered: bool = True) -> str | None:
         """Retient les étapes d'un univers (déjà connues : gardées telles quelles) et les animes écartés. linked :
         animes de l'historique (étapes ou écartés) auxquels il se rattache (univers qui s'agrandit). discovered : décrit
-        par AniList ; sinon (AniList injoignable), il le sera à la vérification quotidienne. Renvoie la clé de
-        l'univers."""
+        par AniList ; sinon (AniList injoignable), il le sera à la vérification quotidienne. S'il touche plusieurs
+        univers connus, ils n'en font qu'un (une saison commencée seule, quand AniList ne répondait pas, et les
+        saisons d'avant) : réunis sous la même clé. Renvoie la clé de l'univers."""
         keys = [self.series[anime.title]["universe"] for anime in steps
                 if anime.title in self.series and not self.series[anime.title]["skip"]]
         # Rattaché à un anime écarté (suite d'un récap) : même univers que lui.
         keys += [entry["universe"] for entry in self.series.values() if entry["id"] in linked and entry["universe"]]
         key = keys[0] if keys else (steps[0].title if steps else None)
+        for entry in self.series.values():
+            if entry["universe"] in keys:
+                entry["universe"] = key
         added = [anime.title for anime in steps if anime.title not in self.series]
         for anime in steps:
             self.series.setdefault(anime.title, self._entry(anime, key, discovered))
