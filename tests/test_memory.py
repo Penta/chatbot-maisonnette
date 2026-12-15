@@ -1305,6 +1305,34 @@ class LineLengthTest(MemoryTestCase):
         self.write(self.FICHE, self.OTHERS)
         await self.tool(expect_error=True, commande="reecrire", fichier=self.FICHE, texte="fait numéro 1 sur Bob")
 
+    async def test_refusal_explains_how_to_split_old_long_line(self):
+        # Changer un mot d'une vieille ligne trop longue : le refus dit de la recopier en entier et de la découper, avec
+        # sa date. Sinon, la ligne restait en place et le même refus revenait à chaque mise à jour.
+        for line, date in ((self.LONG, "[avant 12/2026]"), (f"[09/2026] {self.LONG}", "[09/2026]")):
+            with self.subTest(date=date):
+                self.write(self.FICHE, f"{line}\n{self.OTHERS}")
+                with self.assertLogs("chatbot.memory", logging.INFO) as logs:
+                    result = await self.tool(expect_error=True, commande="remplacer", fichier=self.FICHE,
+                                             ancien="servant 3 niveau 120", texte="servant 3 niveau 121")
+                self.assertIn("déjà trop longue", logs.output[0])
+                self.assertIn("tout entière dans « ancien »", result.content)
+                self.assertIn(f"« {date} »", result.content)
+                # Suivre ce conseil est accepté : la date reste sur ce qui n'a pas changé.
+                await self.tool(commande="remplacer", fichier=self.FICHE, ancien=line,
+                                texte=f"{date} fan de FGO\nservant 3 niveau 121")
+                self.assertEqual(self.store.read(self.FICHE),
+                                 f"{date} fan de FGO\n{NOW}servant 3 niveau 121\n{self.OTHERS}")
+
+    async def test_refusal_of_new_long_line(self):
+        # Le texte écrit est lui-même trop long : pas de vieille ligne à recopier, même à la place d'une vieille ligne.
+        self.write(self.FICHE, f"{self.LONG}\n{self.OTHERS}")
+        for command in ({"texte": "y" * 200}, {"commande": "remplacer", "ancien": self.LONG, "texte": "y" * 200},
+                        {"commande": "remplacer", "ancien": "fait numéro 3 sur Bob", "texte": "y" * 200}):
+            with self.subTest(command=command), self.assertLogs("chatbot.memory", logging.INFO) as logs:
+                result = await self.tool(expect_error=True, fichier=self.FICHE, **command)
+                self.assertIn("texte écrit trop long", logs.output[0])
+                self.assertNotIn("« ancien »", result.content)
+
     async def test_long_nicknames_line_accepted(self):
         nicknames = "Surnoms : " + ", ".join(f"{i}" * MAX_NICKNAME_LENGTH for i in range(MAX_NICKNAMES))
         self.assertGreater(len(nicknames), MAX_LINE_LENGTH)

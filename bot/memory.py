@@ -379,11 +379,22 @@ class MemoryStore:
             after = "\n".join(line.rstrip() for line in after.splitlines() if line.strip())
             after = self._dated(after, before, written=text)
             if long := self._too_long_line(after, before):
-                logger.info("Mémoire : %s refusé sur %s (%s) : ligne de %d caractères", action, name, label, len(long))
-                return ToolResult(
-                    f"Refusé : une ligne ferait {len(long)} caractères pour {MAX_LINE_LENGTH} au plus "
-                    f"(« {long[:60]}… »). Un seul fait par ligne : coupe-la en plusieurs lignes, ou résume-la en ne "
-                    f"gardant que l'essentiel.", is_error=True)
+                old_line = self._old_long_line(before, old) if action == "remplacer" else None
+                logger.info("Mémoire : %s refusé sur %s (%s) : ligne de %d caractères (%s)", action, name, label,
+                            len(long), "texte écrit trop long" if old_line is None else "elle était déjà trop longue")
+                refusal = (f"Refusé : une ligne ferait {len(long)} caractères pour {MAX_LINE_LENGTH} au plus "
+                           f"(« {long[:60]}… »). ")
+                if old_line is None:
+                    advice = ("Un seul fait par ligne : coupe-la en plusieurs lignes, ou résume-la en ne gardant que "
+                              "l'essentiel.")
+                else:
+                    date = DATE_PREFIX.match(old_line)
+                    date = date.group(0).strip() if date else f"[avant {UNDATED_BEFORE}]"
+                    advice = (f"Cette ligne était déjà trop longue avant ta modification : recopie-la tout entière dans "
+                              f"« ancien », date comprise s'il y en a une, et remplace-la par plusieurs lignes de "
+                              f"{MAX_LINE_LENGTH} caractères au plus, un seul fait par ligne, en ne gardant que "
+                              f"l'essentiel. Commence par « {date} » celles dont l'information ne change pas.")
+                return ToolResult(refusal + advice, is_error=True)
             if problem := self._too_big(name, after, before):
                 logger.info("Mémoire : %s refusé sur %s (%s) : %s", action, name, label, problem)
                 return ToolResult(
@@ -660,6 +671,15 @@ class MemoryStore:
             if (line.strip() not in unchanged and not NICKNAMES_LINE.match(undated(line))
                     and self._line_length(line) > MAX_LINE_LENGTH):
                 return self.with_usernames(undated(line))
+        return None
+
+    def _old_long_line(self, before: str, old: str) -> str | None:
+        """Ligne déjà trop longue dont « remplacer » ne reprend qu'un passage (old), ou None. Changer un mot d'une
+        ligne écrite avant MAX_LINE_LENGTH est refusé, même pour la raccourcir : sans le dire à Claude, la ligne
+        restait telle quelle et le même refus revenait à chaque mise à jour."""
+        for line in before.splitlines():
+            if old in line and undated(line) not in old and self._line_length(line) > MAX_LINE_LENGTH:
+                return line.strip()
         return None
 
     @staticmethod
