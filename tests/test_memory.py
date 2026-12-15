@@ -98,6 +98,11 @@ def number_buttons(view: OwnerView) -> list[discord.ui.Button]:
     return [item for item in buttons(view) if item.label.isdigit()]
 
 
+def description(window: TextModal) -> str | None:
+    """Texte sous le titre du champ, tel qu'il est envoyé à Discord."""
+    return window.to_dict()["components"][0].get("description")
+
+
 async def click(card: MemoryCard, label: str, interaction: mock.Mock | None = None) -> mock.Mock:
     """Clique sur un bouton de l'écran affiché ; renvoie l'interaction du clic."""
     interaction = interaction or interaction_mock()
@@ -851,6 +856,16 @@ class EditLineTest(MemoryTestCase):
         interaction = await click(card, str(number))
         return interaction.response.send_modal.call_args.args[0]
 
+    async def test_limit_shown_under_label(self):
+        # Discord n'affiche pas de compteur : la limite et la longueur de départ, sans la date, sont écrites sous le titre.
+        old = "y" * (MAX_LINE_LENGTH + 50)
+        self.write(self.FICHE, f"[03/2026] habite à Lyon\n{old}")
+        self.assertEqual(description(await self.window(self.card(), 1)),
+                         f"{MAX_LINE_LENGTH} caractères au plus (13 à l'ouverture).")
+        # Écrite avant la limite : elle peut rester aussi longue, la fenêtre ne dit donc pas « au plus ».
+        self.assertEqual(description(await self.window(self.card(), 2)),
+                         f"{len(old)} caractères : écrite avant la limite de {MAX_LINE_LENGTH}, à raccourcir si possible.")
+
     async def test_correction_keeps_date(self):
         # Corriger une faute ne rend pas l'information plus récente : la fenêtre montre le texte seul, la date reste.
         # Le membre en est prévenu, pour ajouter plutôt une ligne quand l'information change.
@@ -1024,6 +1039,12 @@ class AddLinesTest(MemoryTestCase):
         self.write(SERVER_FILE, "soirée jeux le vendredi")
         self.assertEqual(labels(self.card().view()), ["Ajouter des lignes", "Modifier une ligne", "Supprimer des lignes",
                                                       "Tout effacer"])
+
+    async def test_limit_shown_under_label(self):
+        # Discord ne connaît que la taille du texte entier : sans cette phrase, qui reste affichée pendant la frappe, une
+        # ligne trop longue ne se découvrait qu'après l'envoi.
+        self.assertEqual(description(await self.window()),
+                         f"Un seul fait par ligne, {MAX_LINE_LENGTH} caractères au plus chacune.")
 
     async def test_lines_added(self):
         self.write(SERVER_FILE, "soirée jeux le vendredi")

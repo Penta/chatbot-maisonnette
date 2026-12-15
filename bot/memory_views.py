@@ -300,9 +300,15 @@ class MemoryCard:
         async def save(file: str, text: str, by: str) -> str | None:
             return await self.store.edit_line(file, index, text, by=by, expected=choice.original)
         default = self.store.for_editing(line)
+        # Pas de compteur possible : Discord n'envoie rien au bot avant « Envoyer ». La longueur est donc celle de départ.
+        if len(default) > MAX_LINE_LENGTH:
+            limit = (f"{len(default)} caractères : écrite avant la limite de {MAX_LINE_LENGTH}, à raccourcir si "
+                     f"possible.")
+        else:
+            limit = f"{MAX_LINE_LENGTH} caractères au plus ({len(default)} à l'ouverture)."
         await interaction.response.send_modal(TextModal(
             self, f"Modifier la ligne {index + 1}", "Texte de la ligne", save,
-            default=default, placeholder="Vide : la ligne est supprimée.",
+            default=default, placeholder="Vide : la ligne est supprimée.", description=limit,
             # Une ligne plus longue écrite avant la limite reste modifiable sans être raccourcie (voir edit_line).
             max_length=min(INPUT_MAX, max(MAX_LINE_LENGTH, len(default))), done="C'est enregistré."))
 
@@ -326,8 +332,8 @@ class MemoryCard:
             title = "Ajouter au fichier général" if self.target.member_id is None else "Ajouter à ta fiche"
         await interaction.response.send_modal(TextModal(
             self, title, "Lignes à ajouter", self.store.add_lines,
-            placeholder=f"Un seul fait par ligne ({MAX_LINE_LENGTH} caractères au plus), daté du mois "
-                        f"automatiquement.",
+            placeholder="Chaque ligne est datée du mois automatiquement.",
+            description=f"Un seul fait par ligne, {MAX_LINE_LENGTH} caractères au plus chacune.",
             max_length=min(INPUT_MAX, self.store.limit(self.target.file)), done="C'est ajouté."))
 
     async def ask_nicknames(self, interaction: discord.Interaction) -> None:
@@ -467,17 +473,19 @@ async def confirm(interaction: discord.Interaction, card: MemoryCard, question: 
 
 class TextModal(discord.ui.Modal):
     """Fenêtre d'une seule zone de texte (« Ajouter des lignes », « Surnoms ») : save(fichier, texte, by)
-    renvoie un message d'erreur, ou None."""
+    renvoie un message d'erreur, ou None. description : texte sous le titre de la zone, qui reste affiché pendant la
+    frappe, contrairement à placeholder."""
 
     def __init__(self, card: MemoryCard, title: str, label: str,
                  save: Callable[[str, str, str], Awaitable[str | None]], max_length: int, done: str,
-                 default: str = "", placeholder: str | None = None, paragraph: bool = True):
+                 default: str = "", placeholder: str | None = None, paragraph: bool = True,
+                 description: str | None = None):
         super().__init__(title=title[:45], timeout=MODAL_TIMEOUT)
         self.card, self.save, self.done = card, save, done
         self.input = discord.ui.TextInput(
-            label=label[:45], style=discord.TextStyle.paragraph if paragraph else discord.TextStyle.short,
+            style=discord.TextStyle.paragraph if paragraph else discord.TextStyle.short,
             required=False, max_length=max_length, default=default or None, placeholder=placeholder)
-        self.add_item(self.input)
+        self.add_item(discord.ui.Label(text=label[:45], description=description, component=self.input))
 
     async def on_submit(self, interaction: discord.Interaction) -> None:
         text = self.input.value.strip()
