@@ -68,6 +68,13 @@ class MainStoryTest(unittest.IsolatedAsyncioTestCase):
             self.assertIsNone(await client.main_story(LINES, []))
         self.assertIn("tri d'un univers d'anime", "\n".join(logs.output))
 
+    async def test_format_never_matched(self):
+        # Opus 5.6 : réponse arrêtée faute de respecter le format imposé. Même lisible, elle n'est pas complète.
+        client = client_answering(response('{"garder": [80]}', stop_reason="schema_enforcement_failed"))
+        with self.assertLogs("chatbot.claude", "WARNING") as logs:
+            self.assertIsNone(await client.main_story(LINES, []))
+        self.assertIn("réponse inutilisable", "\n".join(logs.output))
+
     async def test_api_unreachable(self):
         client = client_answering(asyncio.TimeoutError())
         with self.assertLogs("chatbot.claude", "WARNING"):

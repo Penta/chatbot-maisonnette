@@ -106,9 +106,9 @@ Tous les réglages se trouvent dans le `.env`, et chacun est expliqué dans `.en
 
 | Réglage | Rôle | Valeur proposée |
 | --- | --- | --- |
-| `CLAUDE_MODEL` | Modèle utilisé : `claude-sonnet-5-5` (recommandé), `claude-haiku-5-5` (bien moins cher), `claude-opus-5-5` (plus capable, plus cher) ou `claude-fable-5-2` (le plus capable, jusqu'à 4 fois plus cher que Sonnet) | `claude-sonnet-5-5` |
+| `CLAUDE_MODEL` | Modèle utilisé : `claude-sonnet-5-5` (recommandé), `claude-haiku-5-5` (bien moins cher), `claude-opus-5-6` (plus capable, 2 fois plus cher que Sonnet ; `claude-opus-5-5`, au même prix, marche aussi) ou `claude-fable-5-2` (le plus capable, jusqu'à 4 fois plus cher que Sonnet) | `claude-sonnet-5-5` |
 | `THINKING` | Réflexion avant de répondre : `on` (plus réfléchi, plus lent et plus cher) ou `off` (vide = `off`) | `on` |
-| `EFFORT` | Niveau d'effort : `low`, `medium`, `high`, `xhigh` ou `max` (`xhigh` et `max` nécessitent `THINKING=on`, sauf sur `claude-opus-5-5` et `claude-fable-5-2`, qui réfléchissent toujours) ; vide = valeur du modèle | `medium` |
+| `EFFORT` | Niveau d'effort : `low`, `medium`, `high`, `xhigh` ou `max` (`xhigh` et `max` nécessitent `THINKING=on`, sauf sur Opus et `claude-fable-5-2`, qui réfléchissent toujours) ; vide = valeur du modèle | `medium` |
 | `MAX_TOKENS` | Longueur maximale d'une réponse (réflexion et notes de mémoire comprises), en tokens ; ne coûte que si elle est atteinte. Avec la mémoire, de quoi réécrire un fichier plein après la réflexion (voir `.env.exemple`) : le bot refuse de démarrer sous le minimum, et prévient dans le message « En ligne » si la réflexion risque de ne pas tenir | `6000` |
 | `MAX_HISTORY_LENGTH` | Messages gardés en mémoire dans le salon dédié (jusqu'à 3 fois plus pendant une conversation suivie, avant d'y revenir d'un coup ou après 5 minutes de silence, ce qui garde la mémoire en cache) | `10` |
 | `CONTEXT_MESSAGE_LIMIT` | Messages lus autour d'une mention (100 au plus) | `20` |
@@ -156,7 +156,7 @@ Pour une personnalité personnelle, monte le fichier dans le conteneur et indiqu
 
 Chaque message envoyé à Claude est facturé selon le nombre de tokens lus (personnalité, mémoire, message) et écrits (la réponse). Pour limiter la facture :
 
-- la personnalité et la mémoire sont mises en cache : relues dans les 5 minutes, elles coûtent 5 % du prix normal sur Sonnet 5.5 et Opus 5.5, 2,5 % sur Fable 5.2, 10 % sur Haiku 5.5 ;
+- la personnalité et la mémoire sont mises en cache : relues dans les 5 minutes, elles coûtent 5 % du prix normal sur Sonnet 5.5 et Opus (5.5 et 5.6), 2,5 % sur Fable 5.2, 10 % sur Haiku 5.5 ;
 - les PDF et fichiers ne sont payés qu'une fois, au message qui les contient ; les images (environ 2 350 tokens pour une photo) restent sous les yeux du bot, relues en cache tant que la discussion continue ; quand le cache doit être réécrit, il oublie les anciennes pour ne pas les repayer ;
 - `claude-haiku-5-5` coûte environ 20 fois moins cher que `claude-sonnet-5-5` ; `THINKING=off` et un `EFFORT` bas réduisent aussi les réponses ;
 - chaque page de PDF coûte souvent plusieurs milliers de tokens, et chaque recherche web est payante en plus ;

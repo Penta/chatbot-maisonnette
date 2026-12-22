@@ -34,6 +34,10 @@ TRUNCATED_ERROR = ("Ma réponse a été coupée avant que j'aie pu l'écrire. Si
                    "préviens l'administrateur du bot.")
 # Claude a refusé de répondre (stop_reason « refusal ») : ses filtres de sécurité, ou lui-même.
 REFUSAL_ERROR = "Je ne peux pas répondre à ce message."
+# À partir d'Opus 5.6 : réponse arrêtée parce qu'un appel d'outil, ou une réponse au format imposé, ne respecte pas ce
+# format. Rien n'en est utilisable, mais la même demande peut réussir la fois suivante.
+MALFORMED = "schema_enforcement_failed"
+MALFORMED_ERROR = "Je n'ai pas réussi à terminer ma réponse, réessaie dans un instant."
 # Ajouté quand la conversation gardée en mémoire est peut-être en cause : elle ferait refuser aussi les suivants.
 REFUSAL_RESET_HINT = ("Si je refuse aussi les suivants, un administrateur peut vider ma mémoire de la conversation "
                       "avec `/reset`.")
@@ -219,7 +223,7 @@ class ClaudeClient:
             params["cache_control"] = {"type": "ephemeral"}
         # Par défaut, les modèles récents réfléchissent avant de répondre, et cette réflexion
         # consomme le budget MAX_TOKENS. Avec THINKING=off, on la coupe de la façon propre au
-        # modèle (voir models.py) ; sur Opus 5.5, impossible : seul EFFORT la réduit.
+        # modèle (voir models.py) ; sur Opus 5.5 et 5.6, impossible : seul EFFORT la réduit.
         if self.settings.thinking:
             params["thinking"] = {"type": "adaptive"}
         elif (off := thinking_off(self.settings.model)) is not None:
@@ -253,6 +257,7 @@ class ClaudeClient:
             params["tools"] = tools
 
         responses = [await self._call(params, attachments)]
+        discarded = []  # réponses jetées (voir MALFORMED), facturées quand même
         pauses = 0
         done: dict[str, int] = {}  # opérations faites par outil, appels refusés compris
         while True:
@@ -283,6 +288,13 @@ class ClaudeClient:
                 # ce qui garantit la fin de la boucle.
                 if refused == len(results):
                     params = {**params, "tool_choice": {"type": "none"}}
+            # Appel d'outil mal formé : réponse jetée en entier, sans exécuter ses autres appels, et même demande
+            # refaite, une seule fois par message.
+            elif last.stop_reason == MALFORMED and not discarded:
+                logger.warning("Appel d'outil mal formé par Claude : réponse jetée, demandée une deuxième fois.")
+                discarded.append(responses.pop())
+                responses.append(await self._call({**params, "messages": messages}, attachments))
+                continue
             else:
                 break
             # Réponse renvoyée telle quelle, réflexion comprise : l'API l'exige pour continuer.
@@ -290,8 +302,12 @@ class ClaudeClient:
             responses.append(await self._call({**params, "messages": messages}, attachments))
 
         text = self._final_text(responses)
-        web_used = self._log_usage(responses)
+        self._log_usage(discarded + responses)
+        web_used = self._web_used(responses)
         stop_reason = responses[-1].stop_reason
+        if stop_reason == MALFORMED:
+            logger.warning("Appel d'outil mal formé une deuxième fois : pas de réponse.")
+            raise ClaudeError(MALFORMED_ERROR)
         if stop_reason == "refusal":
             # Le refus peut tomber en cours de route : le début déjà écrit n'est pas une réponse, ni sur Discord
             # ni dans l'historique, où le bot croirait l'avoir dit. Avant le nettoyage de la réflexion, qui
@@ -423,6 +439,8 @@ class ClaudeClient:
             self._log_refusal(response, "tri d'un univers d'anime", text)
             return None
         try:
+            if response.stop_reason == MALFORMED:
+                raise ValueError("format imposé non respecté")
             ids = json.loads(text)["garder"]
             if not isinstance(ids, list):
                 raise TypeError(type(ids).__name__)
@@ -512,8 +530,14 @@ class ClaudeClient:
                     parts = []
         return "".join(parts).strip()
 
-    def _log_usage(self, responses) -> bool:
-        """Journalise la consommation et indique si Claude a utilisé Internet."""
+    @staticmethod
+    def _web_used(responses) -> bool:
+        """Vrai si Claude a fait au moins une recherche web ou lu une page dans ces réponses."""
+        usages = [r.usage.server_tool_use for r in responses if r.usage.server_tool_use]
+        return any(usage.web_search_requests or usage.web_fetch_requests for usage in usages)
+
+    def _log_usage(self, responses) -> None:
+        """Journalise la consommation."""
         input_tokens = sum(r.usage.input_tokens for r in responses)
         cache_write = sum(r.usage.cache_creation_input_tokens or 0 for r in responses)
         cache_read = sum(r.usage.cache_read_input_tokens or 0 for r in responses)
@@ -539,4 +563,3 @@ class ClaudeClient:
             "coût estimé : %s",
             responses[-1].model, input_tokens, cache_read, cache_write, output_tokens, web, cost,
         )
-        return bool(searches or fetches)

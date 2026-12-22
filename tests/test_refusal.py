@@ -1,11 +1,13 @@
-"""Tests des refus de Claude (stop_reason « refusal ») : ce qui a été écrit avant le refus n'est pas une réponse.
+"""Tests des refus de Claude (stop_reason « refusal ») et des appels d'outil mal formés (« schema_enforcement_failed ») :
+ce qui a été écrit avant n'est pas une réponse.
 Lancer depuis la racine du projet : python -m unittest"""
 
 import unittest
 from types import SimpleNamespace
 from unittest import mock
 
-from bot.claude_client import REFUSAL_ERROR, REFUSAL_RESET_HINT, ClaudeClient, ClaudeError
+from bot.claude_client import MALFORMED_ERROR, REFUSAL_ERROR, REFUSAL_RESET_HINT, ClaudeClient, ClaudeError
+from bot.memory import MEMORY_TOOL, ToolResult
 
 
 def response(stop_reason: str, text: str | None) -> SimpleNamespace:
@@ -71,6 +73,40 @@ class RefusalTest(unittest.IsolatedAsyncioTestCase):
     async def test_normal_answer_unchanged(self):
         client = client_answering(response("end_turn", "Salut !"))
         self.assertEqual((await client.ask([], [("Bonjour", [])])).text, "Salut !")
+
+
+class MalformedToolCallTest(unittest.IsolatedAsyncioTestCase):
+    """À partir d'Opus 5.6, une réponse s'arrête (« schema_enforcement_failed ») quand un appel d'outil ne respecte pas
+    le format imposé : elle est jetée en entier, sans exécuter ses autres appels, et demandée une deuxième fois."""
+
+    async def test_asked_again_once(self):
+        failed = response("schema_enforcement_failed", "Je note ça.")
+        failed.content.append(SimpleNamespace(type="tool_use", id="appel", name=MEMORY_TOOL["name"], input={}))
+        failed.usage.output_tokens = 500
+        client = client_answering(failed, response("end_turn", "Trois chats, la chance !"))
+        client.settings.memory_max_operations = 5
+        client.memory = mock.Mock(run=mock.AsyncMock(return_value=ToolResult("Noté.")), member_limit=3000,
+                                  server_limit=5000)
+        client.memory.system_context.return_value = ""
+        with self.assertLogs("chatbot.claude", "INFO") as logs:
+            answer = await client.ask([], [("J'ai trois chats.", [])])
+        self.assertEqual(answer.text, "Trois chats, la chance !")
+        client.memory.run.assert_not_awaited()
+        first, second = (call.kwargs for call in client._client.messages.create.await_args_list)
+        self.assertEqual(second, first)  # même demande : la réponse jetée n'y figure pas
+        self.assertIn("sortie : 501 tokens", "\n".join(logs.output))  # jetée, mais facturée
+
+    async def test_text_not_kept(self):
+        # Sans appel d'outil après lui, le texte jeté ne se colle pas au début de la vraie réponse.
+        client = client_answering(response("schema_enforcement_failed", "Je note"), response("end_turn", "Salut !"))
+        with self.assertLogs("chatbot.claude", "WARNING"):
+            self.assertEqual((await client.ask([], [("Bonjour", [])])).text, "Salut !")
+
+    async def test_error_if_it_fails_again(self):
+        client = client_answering(*[response("schema_enforcement_failed", "Je note") for _ in range(2)])
+        with self.assertLogs("chatbot.claude", "WARNING"), self.assertRaises(ClaudeError) as ctx:
+            await client.ask([], [("Bonjour", [])])
+        self.assertEqual(ctx.exception.user_message, MALFORMED_ERROR)
 
 
 if __name__ == "__main__":

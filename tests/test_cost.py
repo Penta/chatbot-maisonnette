@@ -4,6 +4,7 @@ import unittest
 from types import SimpleNamespace
 
 from bot.claude_client import ClaudeClient
+from bot.models import PRICES
 
 
 def logged_cost(model: str, price_input: float, price_output: float, **usage) -> str:
@@ -21,6 +22,12 @@ def logged_cost(model: str, price_input: float, price_output: float, **usage) ->
 
 
 class CacheReadCostTest(unittest.TestCase):
+    def test_opus_5_6_cache_read_at_5_percent(self):
+        # Mêmes tarifs qu'Opus 5.5.
+        self.assertEqual(PRICES["claude-opus-5-6"], (4.0, 20.0))
+        self.assertEqual(logged_cost("claude-opus-5-6", 4.0, 20.0, cache_read_input_tokens=1_000_000),
+                         "0.20000 $")
+
     def test_opus_5_5_cache_read_at_5_percent(self):
         # 1 million de tokens lus en cache, à 4 $ le million : 0,20 $ sur Opus 5.5.
         self.assertEqual(logged_cost("claude-opus-5-5", 4.0, 20.0, cache_read_input_tokens=1_000_000),
