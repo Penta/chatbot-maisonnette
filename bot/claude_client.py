@@ -271,10 +271,13 @@ class ClaudeClient:
                 results, refused = await self._run_tools(last, done, limits, own_messages)
                 if not results:
                     break
-                follow_up = [{"role": "user", "content": results + [
-                    {"type": "text", "text": LIMIT_NOTE.format(name=name)}
-                    for name, most in limits.items() if before.get(name, 0) < most <= done.get(name, 0)
-                ]}]
+                notes = [LIMIT_NOTE.format(name=name)
+                         for name, most in limits.items() if before.get(name, 0) < most <= done.get(name, 0)]
+                if notes and self._web_waiting(last):
+                    # Seuls les résultats d'outils sont acceptés ici : un texte à part ferait refuser l'appel.
+                    results[-1]["content"] = "\n\n".join([results[-1]["content"], *notes])
+                    notes = []
+                follow_up = [{"role": "user", "content": results + [{"type": "text", "text": note} for note in notes]}]
                 # Claude n'a fait que des appels refusés : malgré le prix, l'appel suivant ne peut plus
                 # utiliser d'outil, et répond en texte. Chaque tour fait donc au moins une opération,
                 # ce qui garantit la fin de la boucle.
@@ -320,6 +323,13 @@ class ClaudeClient:
             logger.warning("Réponse vide de Claude (stop_reason=%s).", stop_reason)
             raise ClaudeError("Je n'ai rien trouvé à répondre à ça.")
         return Answer(text, web_used)
+
+    @staticmethod
+    def _web_waiting(response) -> bool:
+        """Vrai si une recherche web ou une lecture de page de cette réponse attend encore son résultat : appelée en
+        même temps qu'un outil du bot, l'API ne la fait qu'après avoir reçu les résultats de celui-ci."""
+        finished = {getattr(block, "tool_use_id", None) for block in response.content}
+        return any(block.type == "server_tool_use" and block.id not in finished for block in response.content)
 
     async def _run_tools(self, response, done: dict[str, int], limits: dict[str, int],
                          own_messages: OwnMessages | None) -> tuple[list[dict], int]:

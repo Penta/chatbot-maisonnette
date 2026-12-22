@@ -254,6 +254,7 @@ class MemoryLimitTest(unittest.IsolatedAsyncioTestCase):
         self.client.personality = lambda: "Tu es Rika."
         self.calls_per_response = 1
         self.obeys = False  # s'arrête de noter dès que le bot lui signale la limite
+        self.web_blocks: list[SimpleNamespace] = []  # recherche web lancée dans les mêmes réponses que les notes
         self.create = mock.AsyncMock(side_effect=self.answer)
         self.client._client = SimpleNamespace(messages=SimpleNamespace(create=self.create))
 
@@ -265,7 +266,28 @@ class MemoryLimitTest(unittest.IsolatedAsyncioTestCase):
                                    content=[SimpleNamespace(type="text", text="Enchantée !")])
         calls = [SimpleNamespace(type="tool_use", id=f"appel{i}", name=MEMORY_TOOL["name"], input={"action": "ajouter"})
                  for i in range(self.calls_per_response)]
-        return SimpleNamespace(stop_reason="tool_use", model="modele", usage=usage, content=calls)
+        return SimpleNamespace(stop_reason="tool_use", model="modele", usage=usage, content=self.web_blocks + calls)
+
+    async def test_only_results_sent_while_web_search_waits(self):
+        # Recherche web et note dans la même réponse : l'API ne fait la recherche qu'au tour suivant, et refuse tout
+        # autre bloc que les résultats d'outils (erreur 400 : « Je suis mal configuré »). L'avis va dans un résultat.
+        self.client.settings.memory_max_operations = 1
+        self.web_blocks = [SimpleNamespace(type="server_tool_use", id="recherche", name="web_search")]
+        await self.client.ask([], [("J'ai trois chats.", [])])
+        note = LIMIT_NOTE.format(name=MEMORY_TOOL["name"])
+        content = self.create.await_args_list[1].kwargs["messages"][-1]["content"]
+        self.assertEqual(content, [{"type": "tool_result", "tool_use_id": "appel0", "content": f"Noté.\n\n{note}",
+                                    "is_error": False}])
+
+    async def test_finished_web_search_changes_nothing(self):
+        # Recherche déjà faite (son résultat est dans la réponse) : l'avis reste un texte à part.
+        self.client.settings.memory_max_operations = 1
+        self.obeys = True
+        self.web_blocks = [SimpleNamespace(type="server_tool_use", id="recherche", name="web_search"),
+                           SimpleNamespace(type="web_search_tool_result", tool_use_id="recherche")]
+        await self.client.ask([], [("J'ai trois chats.", [])])
+        self.assertEqual(limit_notes(self.create.await_args_list[1].kwargs),
+                         [LIMIT_NOTE.format(name=MEMORY_TOOL["name"])])
 
     async def test_limit_keeps_cache(self):
         # Changer tool_choice en cours de réponse ferait relire toute la conversation au prix fort : le bot
