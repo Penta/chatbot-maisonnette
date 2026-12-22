@@ -239,10 +239,22 @@ class UniverseTest(HistoryTestCase):
         self.assertEqual(history.universes(), self.history.universes())
         self.assertEqual(history.next_step(SEASON_1.title, []), (SEASON_1, 3))  # infos gardées, même hors du top
 
-    def test_damaged_file_or_entry_ignored(self):
-        self.path.write_text("pas du json", encoding="utf-8")
-        with self.assertLogs("chatbot.presence", "WARNING"):
-            self.assertEqual(AnimeHistory(self.path).series, {})
+    def test_unreadable_file_set_aside(self):
+        # Fichier abîmé : gardé sous un nom daté au lieu d'être écrasé au prochain épisode, pour pouvoir le réparer.
+        for content in (b'{"Frieren": {"episodes": 28, "duration": 24, "seen": 3', b"[1, 2]", "[\"été\"]".encode("latin-1")):
+            with self.subTest(content=content):
+                self.path.write_bytes(content)
+                with self.assertLogs("chatbot.presence", "ERROR") as logs:
+                    history = AnimeHistory(self.path)
+                self.assertEqual(history.series, {})
+                history.add_universe([DANDADAN])
+                (copy,) = self.path.parent.glob("anime_history.json.corrompu-*")
+                self.assertEqual(copy.read_bytes(), content)
+                self.assertIn(copy.name, logs.output[0])
+                self.assertEqual(list(AnimeHistory(self.path).series), ["Dandadan"])
+                copy.unlink()
+
+    def test_damaged_entry_ignored(self):
         self.path.write_text(json.dumps({"Frieren": {"episodes": 28, "duration": 24, "seen": 3},
                                          "Abîmé": {"seen": "beaucoup"}}), encoding="utf-8")
         with self.assertLogs("chatbot.presence", "WARNING"):

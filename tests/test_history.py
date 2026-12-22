@@ -33,7 +33,7 @@ class HistoryTestCase(unittest.IsolatedAsyncioTestCase):
         self._tmp = tempfile.TemporaryDirectory()
         self.root = Path(self._tmp.name)
         self.path = self.root / "conversation_history.json"
-        patcher = mock.patch("bot.history.datetime")
+        patcher = mock.patch("bot.files.datetime")
         self.addCleanup(patcher.stop)
         patcher.start().now.return_value = NOW
 

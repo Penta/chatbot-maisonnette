@@ -24,7 +24,7 @@ import random
 from datetime import date
 from pathlib import Path
 
-from .files import write_atomic
+from .files import set_aside, write_atomic
 from .memory import ToolResult
 from .presence_sources import Anime, universe_order
 
@@ -352,7 +352,8 @@ class AnimeHistory:
                      tuple(entry["released"]) if entry["released"] else None)
 
     def _load(self) -> dict[str, dict]:
-        """Historique enregistré ; une entrée abîmée (fichier modifié à la main) est ignorée, avec un avertissement."""
+        """Historique enregistré. Un fichier illisible est mis de côté, pour pouvoir le réparer ; une entrée abîmée
+        (fichier modifié à la main) est ignorée, avec un avertissement."""
         try:
             data = json.loads(self.path.read_text(encoding="utf-8"))
             if not isinstance(data, dict):
@@ -360,7 +361,7 @@ class AnimeHistory:
         except FileNotFoundError:
             return {}
         except (OSError, ValueError) as exc:
-            logger.warning("%s illisible, ignoré : %s", self.path, exc)
+            logger.error("%s illisible (%s) : les animes repartent de zéro. %s", self.path, exc, set_aside(self.path))
             return {}
         series = {}
         for title, entry in data.items():

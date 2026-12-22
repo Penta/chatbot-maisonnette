@@ -174,7 +174,7 @@ Le fichier `bot.log` (`LOG_FILE`) garde l'activité du bot, avec pour chaque app
 | `waiting_messages.json` | Messages qui attendent leur réponse, repris après un redémarrage |
 | `presence_sources.json` | Listes d'animes, de musiques et de jeux, mises à jour une fois par jour |
 | `presence_state.json` | Statut Discord en cours, repris après un redémarrage |
-| `anime_history.json` | Animes regardés par le bot : étapes de chaque univers et dernier épisode vu de chacune, pour reprendre à la suite. Supprimé, il repart de zéro : les univers recommencent au premier épisode |
+| `anime_history.json` | Animes regardés par le bot : étapes de chaque univers et dernier épisode vu de chacune, pour reprendre à la suite. Supprimé, il repart de zéro : les univers recommencent au premier épisode. S'il est illisible, il est mis de côté sous un nom daté, jamais écrasé |
 | `spontaneous_messages.json` | Avec `SPONTANEOUS_PER_DAY` : derniers messages spontanés, pour respecter la limite par jour après un redémarrage |
 | `slash_commands.sha256` | Empreinte des commandes slash, pour ne les envoyer à Discord que quand elles changent |
 | `memories/registre.json` | Avec `MEMORY=on` : membres vus par le bot, leurs noms et anciens pseudos, et leurs réglages de la mémoire. Si le fichier est illisible, la mémoire des membres est coupée (comme avec `MEMORY=off`) et le fichier n'est pas modifié : corrige-le d'après le log, puis redémarre le bot. Le supprimer repart de zéro : plus personne n'a fait de choix, la mémoire suit `MEMORY_DEFAULT` pour tous. À la mise à jour vers la mémoire à activer soi-même, elle reste activée pour les membres qui avaient déjà une fiche et ne l'avaient pas désactivée |

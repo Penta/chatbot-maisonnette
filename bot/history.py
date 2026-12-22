@@ -5,13 +5,11 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import os
 import time
 from dataclasses import dataclass, field
-from datetime import datetime
 from pathlib import Path
 
-from .files import write_atomic
+from .files import set_aside, write_atomic
 from .media import ImageData, user_content
 
 logger = logging.getLogger("chatbot.history")
@@ -466,7 +464,7 @@ class ConversationHistory:
             raw = json.loads(self.file_path.read_text(encoding="utf-8"))
             channels = self._channels(raw)
         except (ValueError, OSError) as exc:  # JSON invalide, mauvais encodage ou structure inattendue
-            self._set_aside(exc)
+            logger.error("Fichier d'historique illisible (%s). %s", exc, set_aside(self.file_path))
             return {}
         return {str(cid): self._trim(self._sanitize(msgs)) for cid, msgs in channels.items()}
 
@@ -481,17 +479,6 @@ class ConversationHistory:
         if not isinstance(channels, dict):
             raise ValueError(f"« channels » est un {type(channels).__name__} au lieu d'un dictionnaire")
         return channels
-
-    def _set_aside(self, exc: Exception) -> None:
-        """Met de côté un fichier illisible, sous un nom daté : il sera remplacé à la prochaine
-        sauvegarde, et les copies précédentes ne sont jamais écrasées."""
-        stamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
-        backup = self.file_path.with_name(f"{self.file_path.name}.corrompu-{stamp}")
-        logger.error("Fichier d'historique illisible (%s). Copie de secours : %s", exc, backup)
-        try:
-            os.replace(self.file_path, backup)
-        except OSError as err:
-            logger.error("Copie de secours impossible : %s", err)
 
     @classmethod
     def _sanitize(cls, messages) -> list[dict]:
