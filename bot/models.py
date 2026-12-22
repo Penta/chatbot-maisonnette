@@ -10,6 +10,7 @@ _MODEL_ID = re.compile(r"^claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?$")
 # Façon de couper la réflexion préalable (THINKING=off), qui dépend du modèle.
 # None : impossible sur ce modèle, seul EFFORT permet alors de la réduire.
 _THINKING_OFF: dict[str, dict | None] = {
+    "claude-sonnet-5-6": None,
     "claude-sonnet-5-5": {"type": "between_tools"},  # n'existe que sur Sonnet 5.5
     "claude-opus-5-6": None,
     "claude-opus-5-5": None,
@@ -22,6 +23,7 @@ _DEFAULT_THINKING_OFF = {"type": "disabled"}
 # Tarifs en dollars par million de tokens (entrée, sortie), pour l'estimation des coûts.
 # Haiku 5.5 : tarif des requêtes de moins de 100 000 tokens (0,50 / 2,50 au-delà).
 PRICES: dict[str, tuple[float, float]] = {
+    "claude-sonnet-5-6": (2.0, 10.0),
     "claude-sonnet-5-5": (2.0, 10.0),
     "claude-haiku-5-5": (0.10, 0.50),
     "claude-opus-5-6": (4.0, 20.0),
@@ -33,6 +35,7 @@ PRICES: dict[str, tuple[float, float]] = {
 _CACHE_READ_RATIOS: dict[str, float] = {
     "claude-opus-5-6": 0.05,  # 0,20 $ par million de tokens
     "claude-opus-5-5": 0.05,  # 0,20 $ par million de tokens
+    "claude-sonnet-5-6": 0.05,  # 0,10 $ par million de tokens
     "claude-sonnet-5-5": 0.05,  # 0,10 $ par million de tokens
     "claude-fable-5-2": 0.025,  # 0,20 $ par million de tokens
 }

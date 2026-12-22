@@ -10,7 +10,7 @@ Les versions les plus récentes sont en haut. Chaque entrée commence par un ré
 
 ### Changements
 
-- **Rika peut utiliser Opus 5.6**, au même prix qu'Opus 5.5 : `CLAUDE_MODEL=claude-opus-5-6`, une fois le bot mis à jour.
+- **Rika peut utiliser Sonnet 5.6 et Opus 5.6**, aux mêmes prix que Sonnet 5.5 et Opus 5.5 : `CLAUDE_MODEL=claude-sonnet-5-6` ou `claude-opus-5-6`, une fois le bot mis à jour. Leur réflexion ne se coupe pas : `THINKING=off` y est sans effet, règle plutôt `EFFORT`.
 - **Rika découpe ses vieilles notes trop longues en lignes courtes quand elle les met à jour.**
 - **`/memoire` et `/memoire-serveur` affichent la limite de 150 caractères par ligne pendant la saisie.**
 - **Rika ne répond plus « Je suis mal configuré » quand elle cherche sur Internet tout en notant quelque chose.**

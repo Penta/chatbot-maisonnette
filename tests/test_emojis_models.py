@@ -98,16 +98,17 @@ class UsableEmojisTest(unittest.TestCase):
 
 class ModelsTest(unittest.TestCase):
     def test_is_known(self):
-        for model in ("claude-sonnet-5-5", "claude-haiku-5-5", "claude-opus-5-6", "claude-opus-5-5",
+        for model in ("claude-sonnet-5-6", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-opus-5-6", "claude-opus-5-5",
                       "claude-fable-5-2"):
             with self.subTest(model):
                 self.assertTrue(is_known(model))
-        for model in ("claude-sonnet-5-6", "claude-sonet-5-5", "gpt-4", ""):
+        for model in ("claude-sonnet-9-9", "claude-sonet-5-5", "gpt-4", ""):
             with self.subTest(model):
                 self.assertFalse(is_known(model))
 
     def test_display_name(self):
         names = {
+            "claude-sonnet-5-6": "Sonnet 5.6",
             "claude-sonnet-5-5": "Sonnet 5.5",
             "claude-opus-5-6": "Opus 5.6",
             "claude-opus-5-5": "Opus 5.5",
@@ -129,6 +130,7 @@ class ModelsTest(unittest.TestCase):
 
     def test_thinking_off(self):
         self.assertEqual(thinking_off("claude-sonnet-5-5"), {"type": "between_tools"})
+        self.assertIsNone(thinking_off("claude-sonnet-5-6"))  # « between_tools » n'y est plus accepté
         self.assertIsNone(thinking_off("claude-opus-5-6"))
         self.assertIsNone(thinking_off("claude-opus-5-5"))
         self.assertIsNone(thinking_off("claude-fable-5-2"))  # « disabled » y est refusé : aucun message ne passerait

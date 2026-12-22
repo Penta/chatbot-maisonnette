@@ -34,8 +34,8 @@ TRUNCATED_ERROR = ("Ma réponse a été coupée avant que j'aie pu l'écrire. Si
                    "préviens l'administrateur du bot.")
 # Claude a refusé de répondre (stop_reason « refusal ») : ses filtres de sécurité, ou lui-même.
 REFUSAL_ERROR = "Je ne peux pas répondre à ce message."
-# À partir d'Opus 5.6 : réponse arrêtée parce qu'un appel d'outil, ou une réponse au format imposé, ne respecte pas ce
-# format. Rien n'en est utilisable, mais la même demande peut réussir la fois suivante.
+# À partir de Sonnet 5.6 et Opus 5.6 : réponse arrêtée parce qu'un appel d'outil, ou une réponse au format imposé, ne
+# respecte pas ce format. Rien n'en est utilisable, mais la même demande peut réussir la fois suivante.
 MALFORMED = "schema_enforcement_failed"
 MALFORMED_ERROR = "Je n'ai pas réussi à terminer ma réponse, réessaie dans un instant."
 # Ajouté quand la conversation gardée en mémoire est peut-être en cause : elle ferait refuser aussi les suivants.
@@ -223,7 +223,7 @@ class ClaudeClient:
             params["cache_control"] = {"type": "ephemeral"}
         # Par défaut, les modèles récents réfléchissent avant de répondre, et cette réflexion
         # consomme le budget MAX_TOKENS. Avec THINKING=off, on la coupe de la façon propre au
-        # modèle (voir models.py) ; sur Opus 5.5 et 5.6, impossible : seul EFFORT la réduit.
+        # modèle (voir models.py) ; impossible sur certains (Sonnet 5.6, Opus 5.5…) : seul EFFORT la réduit.
         if self.settings.thinking:
             params["thinking"] = {"type": "adaptive"}
         elif (off := thinking_off(self.settings.model)) is not None:

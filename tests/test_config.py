@@ -25,8 +25,8 @@ class MemoryMaxTokensTest(unittest.TestCase):
         self.assertEqual(memory_max_tokens(settings(THINKING="on")), (4000, 8000))
         self.assertEqual(memory_max_tokens(settings(THINKING="on", EFFORT="max")), (4000, 12000))
 
-    def test_opus_thinks_even_with_thinking_off(self):
-        for model in ("claude-opus-5-5", "claude-opus-5-6"):
+    def test_some_models_think_even_with_thinking_off(self):
+        for model in ("claude-opus-5-5", "claude-opus-5-6", "claude-sonnet-5-6"):
             with self.subTest(model):
                 s = settings(CLAUDE_MODEL=model, THINKING="off", EFFORT="low")
                 self.assertEqual(memory_max_tokens(s), (4000, 6000))
