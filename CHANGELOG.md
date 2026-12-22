@@ -15,7 +15,7 @@ Les versions les plus récentes sont en haut. Chaque entrée commence par un ré
 - **`/memoire` et `/memoire-serveur` affichent la limite de 150 caractères par ligne pendant la saisie.**
 - **Rika ne répond plus « Je suis mal configuré » quand elle cherche sur Internet tout en notant quelque chose.**
 - **Rika ne répond plus « Je n'ai rien trouvé à répondre à ça. » après avoir noté ou cherché quelque chose** : si sa réponse est vide, elle la réécrit.
-- **Rika voit mieux les détails des grandes images**, comme les petits textes des captures d'écran, pour environ un centime de plus par grande image avec Opus.
+- **Rika voit mieux les détails des grandes images**, comme les petits textes des captures d'écran, pour environ un centime de plus par grande image avec Opus. Elle en garde jusqu'à 18 Mo sous les yeux, au lieu de 12.
 - **Une note retirée par Rika ne laisse plus une date toute seule dans la fiche.**
 - **Le suivi des animes de Rika n'est plus perdu si son fichier est abîmé** : elle repart de zéro, mais l'ancien est gardé sous un nom daté. Pour le reprendre, répare-le, arrête le bot, remets-le à la place de `anime_history.json`, puis relance.
 

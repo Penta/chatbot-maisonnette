@@ -22,9 +22,11 @@ CACHE_LIFETIME = 5 * 60
 # Images que Claude revoit à chaque message, à leur place dans la conversation (voir KeptImages). Relues en cache,
 # elles ne coûtent presque rien ; en retirer une, au contraire, fait réécrire en cache toute la suite. Elles restent
 # donc toutes tant que le cache sert, et partent ensemble quand il doit être réécrit (pause, coupe de la mémoire),
-# ou au-delà de ce nombre et de ce poids en octets, renvoyés à chaque appel.
+# ou au-delà de ce nombre et de ce poids en octets, renvoyés à chaque appel. Un Mo gardé en prend environ 6 en mémoire
+# vive pendant l'envoi : au-delà de 18 Mo, un envoi pendant la préparation d'une image géante pourrait dépasser les
+# 512 Mo du conteneur de production.
 KEPT_IMAGES = 20
-KEPT_IMAGES_MAX_BYTES = 12_000_000
+KEPT_IMAGES_MAX_BYTES = 18_000_000
 # Seules celles du dernier échange à en contenir restent alors, pour pouvoir en parler après quelques minutes de
 # silence ; après une pause, seulement si elles ont moins que ceci (en secondes).
 KEPT_IMAGES_LIFETIME = 60 * 60
