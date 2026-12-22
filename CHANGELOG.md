@@ -2,7 +2,16 @@
 
 Les versions les plus récentes sont en haut. Chaque entrée commence par un résumé en gras, suivi du détail.
 
-**Versions :** [5.20](#version-520) · [5.19](#version-519) · [5.18](#version-518) · [5.17](#version-517) · [5.16](#version-516) · [5.15](#version-515) · [5.14](#version-514) · [5.13](#version-513) · [5.12](#version-512) · [5.11](#version-511) · [5.10](#version-510) · [5.9](#version-59) · [5.8](#version-58) · [5.7](#version-57) · [5.6](#version-56) · [5.5](#version-55) · [5.4.0](#version-540) · [5.3.0](#version-530) · [5.2.0](#version-520-1) · [5.1.0](#version-510-1) · [5.0.0](#version-500) · [Avant la 5.0](#avant-la-version-50)
+**Versions :** [5.21](#version-521) · [5.20](#version-520) · [5.19](#version-519) · [5.18](#version-518) · [5.17](#version-517) · [5.16](#version-516) · [5.15](#version-515) · [5.14](#version-514) · [5.13](#version-513) · [5.12](#version-512) · [5.11](#version-511) · [5.10](#version-510) · [5.9](#version-59) · [5.8](#version-58) · [5.7](#version-57) · [5.6](#version-56) · [5.5](#version-55) · [5.4.0](#version-540) · [5.3.0](#version-530) · [5.2.0](#version-520-1) · [5.1.0](#version-510-1) · [5.0.0](#version-500) · [Avant la 5.0](#avant-la-version-50)
+
+---
+
+## Version 5.21
+
+### Changements
+
+- **Rika découpe ses vieilles notes trop longues en lignes courtes quand elle les met à jour.**
+- **`/memoire` et `/memoire-serveur` affichent la limite de 150 caractères par ligne pendant la saisie.**
 
 ---
 
@@ -18,7 +27,7 @@ Les versions les plus récentes sont en haut. Chaque entrée commence par un ré
 - **Rika suit ses animes dans l'ordre, épisode après épisode, saisons et films compris** : elle reprend une série là où elle s'était arrêtée, ne revoit pas une série finie, saute les résumés et remontages (triés par Claude, environ un centime par nouvel univers), et sait dire où elle en est quand on le lui demande.
 - **Rika se souvient de ce qu'elle raconte sur sa vie et ne se contredit plus d'une semaine à l'autre.** Les administrateurs voient et corrigent sa fiche avec `/memoire membre:@Rika`.
 - **Chaque ligne des fiches est datée du mois où elle a été notée**, pour que Rika ne présente plus une vieille information comme récente.
-- **Les fiches retiennent l'essentiel, un seul fait par ligne** : plus de limite de 25 lignes, seule leur taille compte (`MEMORY_MEMBER_LIMIT`). Les lignes trop longues d'avant sont découpées quand Rika les met à jour, et `/memoire` rappelle la limite de 150 caractères pendant la saisie.
+- **Les fiches retiennent l'essentiel, un seul fait par ligne** : plus de limite de 25 lignes, seule leur taille compte (`MEMORY_MEMBER_LIMIT`).
 
 ---
 
