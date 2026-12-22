@@ -14,6 +14,7 @@ Les versions les plus récentes sont en haut. Chaque entrée commence par un ré
 - **Rika découpe ses vieilles notes trop longues en lignes courtes quand elle les met à jour.**
 - **`/memoire` et `/memoire-serveur` affichent la limite de 150 caractères par ligne pendant la saisie.**
 - **Rika ne répond plus « Je suis mal configuré » quand elle cherche sur Internet tout en notant quelque chose.**
+- **Rika ne répond plus « Je n'ai rien trouvé à répondre à ça. » après avoir noté ou cherché quelque chose** : si sa réponse est vide, elle la réécrit.
 
 ---
 

@@ -10,7 +10,7 @@ from unittest import mock
 
 import anthropic
 
-from bot.claude_client import LIMIT_NOTE, ClaudeClient, ClaudeError
+from bot.claude_client import EMPTY_NOTE, LIMIT_NOTE, ClaudeClient, ClaudeError
 from bot.discord_bot import ChatBot, PendingMessage, Posted
 from bot.media import PDF_MEDIA_TYPE, ImageData, base64_size, fit_in_request
 from bot.memory import MEMORY_TOOL, ToolResult
@@ -232,11 +232,12 @@ class WebToolsTest(unittest.IsolatedAsyncioTestCase):
 
 
 def limit_notes(params: dict) -> list[str]:
-    """Textes ajoutés par le bot après les résultats d'outils du dernier message (avis de limite atteinte)."""
+    """Avis de limite atteinte ajoutés par le bot aux résultats d'outils du dernier message."""
     content = params["messages"][-1]["content"]
     if not isinstance(content, list):
         return []
-    return [block["text"] for block in content if block.get("type") == "text"]
+    note = LIMIT_NOTE.format(name=MEMORY_TOOL["name"])
+    return [note for block in content if note in block.get("content", "")]
 
 
 class MemoryLimitTest(unittest.IsolatedAsyncioTestCase):
@@ -268,26 +269,20 @@ class MemoryLimitTest(unittest.IsolatedAsyncioTestCase):
                  for i in range(self.calls_per_response)]
         return SimpleNamespace(stop_reason="tool_use", model="modele", usage=usage, content=self.web_blocks + calls)
 
-    async def test_only_results_sent_while_web_search_waits(self):
-        # Recherche web et note dans la même réponse : l'API ne fait la recherche qu'au tour suivant, et refuse tout
-        # autre bloc que les résultats d'outils (erreur 400 : « Je suis mal configuré »). L'avis va dans un résultat.
+    async def test_only_results_sent_after_a_tool(self):
+        # L'avis de limite va dans un résultat, jamais dans un texte à part : après un résultat d'outil, ce texte pousse
+        # Claude à finir sans rien écrire. Et quand une recherche web lancée dans la même réponse attend encore, l'API
+        # le refuse (erreur 400 : « Je suis mal configuré »).
         self.client.settings.memory_max_operations = 1
-        self.web_blocks = [SimpleNamespace(type="server_tool_use", id="recherche", name="web_search")]
-        await self.client.ask([], [("J'ai trois chats.", [])])
         note = LIMIT_NOTE.format(name=MEMORY_TOOL["name"])
-        content = self.create.await_args_list[1].kwargs["messages"][-1]["content"]
-        self.assertEqual(content, [{"type": "tool_result", "tool_use_id": "appel0", "content": f"Noté.\n\n{note}",
-                                    "is_error": False}])
-
-    async def test_finished_web_search_changes_nothing(self):
-        # Recherche déjà faite (son résultat est dans la réponse) : l'avis reste un texte à part.
-        self.client.settings.memory_max_operations = 1
-        self.obeys = True
-        self.web_blocks = [SimpleNamespace(type="server_tool_use", id="recherche", name="web_search"),
-                           SimpleNamespace(type="web_search_tool_result", tool_use_id="recherche")]
-        await self.client.ask([], [("J'ai trois chats.", [])])
-        self.assertEqual(limit_notes(self.create.await_args_list[1].kwargs),
-                         [LIMIT_NOTE.format(name=MEMORY_TOOL["name"])])
+        for web_blocks in ([], [SimpleNamespace(type="server_tool_use", id="recherche", name="web_search")]):
+            with self.subTest(web=bool(web_blocks)):
+                self.web_blocks = web_blocks
+                self.create.reset_mock()
+                await self.client.ask([], [("J'ai trois chats.", [])])
+                content = self.create.await_args_list[1].kwargs["messages"][-1]["content"]
+                self.assertEqual(content, [{"type": "tool_result", "tool_use_id": "appel0",
+                                            "content": f"Noté.\n\n{note}", "is_error": False}])
 
     async def test_limit_keeps_cache(self):
         # Changer tool_choice en cours de réponse ferait relire toute la conversation au prix fort : le bot
@@ -321,8 +316,68 @@ class MemoryLimitTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(answer.text, "Enchantée !")
         self.assertEqual(self.client.memory.run.await_count, 2)
         results = self.create.await_args_list[-1].kwargs["messages"][-1]["content"]
-        self.assertEqual([result.get("is_error") for result in results], [False, False, True, None])
+        self.assertEqual([result["is_error"] for result in results], [False, False, True])
         self.assertNotIn("tool_choice", self.create.await_args_list[-1].kwargs)
+
+
+class EmptyAnswerTest(unittest.IsolatedAsyncioTestCase):
+    """Claude finit parfois sans rien écrire, surtout après un outil : il croit avoir déjà répondu. Le bot lui
+    redemande sa réponse une fois, au lieu d'afficher « Je n'ai rien trouvé à répondre à ça. »."""
+
+    setUp = MemoryLimitTest.setUp
+
+    async def answer(self, **_params) -> SimpleNamespace:
+        usage = SimpleNamespace(input_tokens=1, output_tokens=1, cache_creation_input_tokens=0,
+                                cache_read_input_tokens=0, server_tool_use=None)
+        stop_reason, *content = self.script.pop(0)
+        return SimpleNamespace(stop_reason=stop_reason, model="modele", usage=usage, content=content)
+
+    @staticmethod
+    def text(text: str) -> SimpleNamespace:
+        return SimpleNamespace(type="text", text=text)
+
+    NOTE_CALL = SimpleNamespace(type="tool_use", id="appel", name=MEMORY_TOOL["name"], input={"action": "ajouter"})
+
+    async def test_asked_again_after_a_tool(self):
+        # Vide, seulement de la réflexion, ou un texte blanc : dans tous les cas, rien à envoyer sur Discord.
+        for ending in ([], [SimpleNamespace(type="thinking", thinking="", signature="x")], [self.text("\n")]):
+            with self.subTest(ending=ending):
+                self.client.memory.run.reset_mock()
+                self.create.reset_mock()
+                self.script = [("tool_use", self.text("Bravo !"), self.NOTE_CALL), ("end_turn", *ending),
+                               ("end_turn", self.text("Bravo pour ton permis !"))]
+                answer = await self.client.ask([], [("J'ai mon permis !", [])])
+                self.assertEqual(answer.text, "Bravo pour ton permis !")
+                self.client.memory.run.assert_awaited_once()  # la note n'est pas prise une deuxième fois
+                before, after = (call.kwargs for call in self.create.await_args_list[1:])
+                # La réponse vide n'est pas renvoyée : l'API refuse un message vide.
+                self.assertEqual(after["messages"], before["messages"] + [{"role": "user", "content": EMPTY_NOTE}])
+                self.assertEqual({**after, "messages": None}, {**before, "messages": None})  # cache préservé
+
+    async def test_web_result_sent_back(self):
+        # Recherche web en attente pendant une note : son résultat arrive dans la réponse vide. Sans lui, l'API
+        # refuserait la conversation.
+        search = SimpleNamespace(type="server_tool_use", id="recherche", name="web_search")
+        found = SimpleNamespace(type="web_search_tool_result", tool_use_id="recherche")
+        self.script = [("tool_use", search, self.NOTE_CALL), ("end_turn", found), ("end_turn", self.text("Il pleut."))]
+        answer = await self.client.ask([], [("Quel temps fait-il ?", [])])
+        self.assertEqual(answer.text, "Il pleut.")
+        self.assertEqual(self.create.await_args.kwargs["messages"][-2:],
+                         [{"role": "assistant", "content": [found]}, {"role": "user", "content": EMPTY_NOTE}])
+
+    async def test_asked_again_only_once(self):
+        self.script = [("end_turn",), ("end_turn",)]
+        with self.assertLogs("chatbot.claude", "WARNING"), self.assertRaises(ClaudeError) as ctx:
+            await self.client.ask([], [("Salut", [])])
+        self.assertEqual(ctx.exception.user_message, "Je n'ai rien trouvé à répondre à ça.")
+        self.assertEqual(self.create.await_count, 2)
+
+    async def test_silence_allowed_for_spontaneous_messages(self):
+        # Personne n'attend un message spontané : s'il n'a rien à dire, on n'insiste pas.
+        self.script = [("end_turn",)]
+        with self.assertLogs("chatbot.claude", "WARNING"), self.assertRaises(ClaudeError):
+            await self.client.ask([], [("[fin de l'épisode]", [])], may_stay_silent=True)
+        self.assertEqual(self.create.await_count, 1)
 
 
 if __name__ == "__main__":

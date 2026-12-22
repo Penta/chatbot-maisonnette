@@ -1033,7 +1033,8 @@ class ChatBot(commands.Bot):
                      if self.memory else "")
             try:
                 answer = await self.claude.ask(self.history.get(channel.id), parts, emojis=emoji_names(channel.guild),
-                                               member_notes=notes, own_messages=self.own_messages(channel))
+                                               member_notes=notes, own_messages=self.own_messages(channel),
+                                               may_stay_silent=True)
             except ClaudeError as exc:
                 logger.warning("Message spontané non envoyé : %s", exc.user_message)
                 return

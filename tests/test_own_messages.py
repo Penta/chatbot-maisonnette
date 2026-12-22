@@ -293,7 +293,7 @@ class ClaudeToolTest(unittest.IsolatedAsyncioTestCase):
 
         async def note_until_told(**params):
             content = params["messages"][-1]["content"]
-            if isinstance(content, list) and {"type": "text", "text": note} in content:
+            if isinstance(content, list) and note in content[-1].get("content", ""):
                 return SimpleNamespace(stop_reason="end_turn", model="modele", usage=usage,
                                        content=[SimpleNamespace(type="text", text="Enchantée !")])
             call = SimpleNamespace(type="tool_use", id="appel", name=MEMORY_TOOL["name"], input={})

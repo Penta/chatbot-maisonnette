@@ -50,14 +50,18 @@ UNIVERSE_SCHEMA = {
     "additionalProperties": False,
 }
 
+THINKING_BLOCKS = ("thinking", "redacted_thinking")
 # Nombre maximal de relances quand l'API met la réponse en pause pendant les recherches.
 MAX_CONTINUATIONS = 3
 # Taille maximale du texte d'une page lue, renvoyé à chaque appel suivant du même message (les PDF n'ont pas
 # de limite : l'API ne l'applique qu'au texte).
 WEB_PAGE_MAX_TOKENS = 10_000
-# Ajouté après les résultats quand un outil du bot a fait toutes ses opérations pour cette réponse.
+# Ajouté au dernier résultat quand un outil du bot a fait toutes ses opérations pour cette réponse.
 LIMIT_NOTE = ("Limite d'opérations atteinte pour l'outil « {name} » dans ce message : ne l'utilise plus, "
               "et réponds quand tu as fini.")
+# Envoyé quand Claude a fini sans rien écrire, le plus souvent après un outil : il croit avoir déjà répondu.
+EMPTY_NOTE = ("[Ta réponse est vide : personne n'a rien reçu. Écris maintenant ta réponse complète, sans parler de ce "
+              "rappel.]")
 
 
 class ClaudeError(UserFacingError):
@@ -151,7 +155,7 @@ class ClaudeClient:
 
     async def ask(self, history: list[dict], parts: list[tuple[str, list[ImageData]]],
                   emojis: list[str] | None = None, cache_history: bool = True, member_notes: str = "",
-                  own_messages: OwnMessages | None = None) -> Answer:
+                  own_messages: OwnMessages | None = None, may_stay_silent: bool = False) -> Answer:
         """Envoie l'historique + le ou les nouveaux messages (texte, images ou PDF), et renvoie la réponse de Claude.
 
         emojis : noms des emojis du serveur que Claude peut écrire (voir EMOJI_NOTE).
@@ -159,7 +163,8 @@ class ClaudeClient:
         reprendra pas (mentions : contexte différent à chaque fois).
         member_notes : fiches des membres concernés (voir MemoryStore.notes_for), jointes au message
         mais absentes de l'historique.
-        own_messages : outil « mes_messages » du salon de la conversation (voir own_messages.py)."""
+        own_messages : outil « mes_messages » du salon de la conversation (voir own_messages.py).
+        may_stay_silent : personne n'attend de réponse (message spontané), une réponse vide n'est pas redemandée."""
         content = user_content(parts)
         # Les fiches, absentes de l'historique enregistré, viennent après le marqueur de cache :
         # placées avant, elles empêcheraient le message suivant de relire l'historique en cache.
@@ -259,6 +264,7 @@ class ClaudeClient:
         responses = [await self._call(params, attachments)]
         discarded = []  # réponses jetées (voir MALFORMED), facturées quand même
         pauses = 0
+        asked_again = may_stay_silent  # réponse vide déjà redemandée (voir EMPTY_NOTE)
         done: dict[str, int] = {}  # opérations faites par outil, appels refusés compris
         while True:
             last = responses[-1]
@@ -278,11 +284,10 @@ class ClaudeClient:
                     break
                 notes = [LIMIT_NOTE.format(name=name)
                          for name, most in limits.items() if before.get(name, 0) < most <= done.get(name, 0)]
-                if notes and self._web_waiting(last):
-                    # Seuls les résultats d'outils sont acceptés ici : un texte à part ferait refuser l'appel.
-                    results[-1]["content"] = "\n\n".join([results[-1]["content"], *notes])
-                    notes = []
-                follow_up = [{"role": "user", "content": results + [{"type": "text", "text": note} for note in notes]}]
+                # Dans le dernier résultat, pas dans un texte à part : après un résultat d'outil, celui-ci pousse Claude
+                # à finir sans rien écrire, et l'API le refuse tant qu'une recherche web de la même réponse attend.
+                results[-1]["content"] = "\n\n".join([results[-1]["content"], *notes])
+                follow_up = [{"role": "user", "content": results}]
                 # Claude n'a fait que des appels refusés : malgré le prix, l'appel suivant ne peut plus
                 # utiliser d'outil, et répond en texte. Chaque tour fait donc au moins une opération,
                 # ce qui garantit la fin de la boucle.
@@ -295,6 +300,17 @@ class ClaudeClient:
                 discarded.append(responses.pop())
                 responses.append(await self._call({**params, "messages": messages}, attachments))
                 continue
+            # Rien d'écrit : réponse redemandée, une seule fois par message.
+            elif last.stop_reason == "end_turn" and not asked_again and not self._final_text(responses):
+                logger.info("Réponse vide de Claude : demandée une deuxième fois.")
+                asked_again = True
+                follow_up = [{"role": "user", "content": EMPTY_NOTE}]
+                if all(block.type in (*THINKING_BLOCKS, "text") for block in last.content):
+                    # Rien à renvoyer (l'API refuse un message vide ou blanc). Sinon, elle contient le résultat d'une
+                    # recherche web lancée à la réponse précédente, que l'API exige.
+                    messages = messages + follow_up
+                    responses.append(await self._call({**params, "messages": messages}, attachments))
+                    continue
             else:
                 break
             # Réponse renvoyée telle quelle, réflexion comprise : l'API l'exige pour continuer.
@@ -339,13 +355,6 @@ class ClaudeClient:
             logger.warning("Réponse vide de Claude (stop_reason=%s).", stop_reason)
             raise ClaudeError("Je n'ai rien trouvé à répondre à ça.")
         return Answer(text, web_used)
-
-    @staticmethod
-    def _web_waiting(response) -> bool:
-        """Vrai si une recherche web ou une lecture de page de cette réponse attend encore son résultat : appelée en
-        même temps qu'un outil du bot, l'API ne la fait qu'après avoir reçu les résultats de celui-ci."""
-        finished = {getattr(block, "tool_use_id", None) for block in response.content}
-        return any(block.type == "server_tool_use" and block.id not in finished for block in response.content)
 
     async def _run_tools(self, response, done: dict[str, int], limits: dict[str, int],
                          own_messages: OwnMessages | None) -> tuple[list[dict], int]:
@@ -525,7 +534,7 @@ class ClaudeClient:
             for block in response.content:
                 if block.type == "text":
                     parts.append(block.text)
-                elif block.type not in ("thinking", "redacted_thinking"):
+                elif block.type not in THINKING_BLOCKS:
                     # Appel ou résultat d'outil : le texte écrit avant n'était qu'un commentaire.
                     parts = []
         return "".join(parts).strip()
