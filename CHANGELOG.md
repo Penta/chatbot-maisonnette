@@ -17,7 +17,7 @@ Les versions les plus récentes sont en haut. Chaque entrée commence par un ré
 - **Rika ne répond plus « Je n'ai rien trouvé à répondre à ça. » après avoir noté ou cherché quelque chose** : si sa réponse est vide, elle la réécrit.
 - **Rika voit mieux les détails des grandes images**, comme les petits textes des captures d'écran, pour environ un centime de plus par grande image avec Opus.
 - **Une note retirée par Rika ne laisse plus une date toute seule dans la fiche.**
-- **Rika n'oublie plus où elle en est de ses animes si leur fichier est abîmé** : il est mis de côté sous un nom daté, à réparer puis à renommer en `anime_history.json`.
+- **Le suivi des animes de Rika n'est plus perdu si son fichier est abîmé** : elle repart de zéro, mais l'ancien est gardé sous un nom daté. Pour le reprendre, répare-le, arrête le bot, remets-le à la place de `anime_history.json`, puis relance.
 
 ---
 
