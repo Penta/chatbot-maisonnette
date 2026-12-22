@@ -304,13 +304,14 @@ class ClaudeClient:
             elif last.stop_reason == "end_turn" and not asked_again and not self._final_text(responses):
                 logger.info("Réponse vide de Claude : demandée une deuxième fois.")
                 asked_again = True
-                follow_up = [{"role": "user", "content": EMPTY_NOTE}]
-                if all(block.type in (*THINKING_BLOCKS, "text") for block in last.content):
-                    # Rien à renvoyer (l'API refuse un message vide ou blanc). Sinon, elle contient le résultat d'une
-                    # recherche web lancée à la réponse précédente, que l'API exige.
-                    messages = messages + follow_up
-                    responses.append(await self._call({**params, "messages": messages}, attachments))
-                    continue
+                # Sans ses textes blancs, que l'API refuse. S'il ne reste que de la réflexion, rien n'est renvoyé ; sinon,
+                # c'est une recherche web avec son résultat, que l'API exige si elle attendait depuis la réponse précédente.
+                kept = [block for block in last.content if block.type != "text" or block.text.strip()]
+                if any(block.type not in THINKING_BLOCKS for block in kept):
+                    messages = messages + [{"role": "assistant", "content": kept}]
+                messages = messages + [{"role": "user", "content": EMPTY_NOTE}]
+                responses.append(await self._call({**params, "messages": messages}, attachments))
+                continue
             else:
                 break
             # Réponse renvoyée telle quelle, réflexion comprise : l'API l'exige pour continuer.

@@ -359,7 +359,9 @@ class EmptyAnswerTest(unittest.IsolatedAsyncioTestCase):
         # refuserait la conversation.
         search = SimpleNamespace(type="server_tool_use", id="recherche", name="web_search")
         found = SimpleNamespace(type="web_search_tool_result", tool_use_id="recherche")
-        self.script = [("tool_use", search, self.NOTE_CALL), ("end_turn", found), ("end_turn", self.text("Il pleut."))]
+        # Le texte blanc qui le suit, lui, est retiré : l'API le refuse.
+        self.script = [("tool_use", search, self.NOTE_CALL), ("end_turn", found, self.text("\n\n")),
+                       ("end_turn", self.text("Il pleut."))]
         answer = await self.client.ask([], [("Quel temps fait-il ?", [])])
         self.assertEqual(answer.text, "Il pleut.")
         self.assertEqual(self.create.await_args.kwargs["messages"][-2:],
