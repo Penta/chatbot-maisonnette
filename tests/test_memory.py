@@ -1628,6 +1628,13 @@ class DatesTest(MemoryTestCase):
                         texte="cherche un boulot\nhabite à Lyon\n[03/2026] cherche un boulot\nadore les chats")
         self.assertEqual(self.store.read(self.FICHE), f"[03/2026] cherche un boulot\nhabite à Lyon\n{NOW}adore les chats")
 
+    async def test_removed_text_does_not_leave_its_date(self):
+        # Claude retire une information sans recopier sa date dans « ancien » : la ligne part en entier, au lieu de
+        # laisser « [12/2026] » tout seul. Une date seule laissée avant cette correction part à la modification suivante.
+        self.write(self.FICHE, "[03/2026] cherche un boulot\n[04/2026] joue à Zelda\n[05/2026]")
+        await self.tool(commande="remplacer", fichier=self.FICHE, ancien="cherche un boulot", texte="")
+        self.assertEqual(self.store.read(self.FICHE), "[04/2026] joue à Zelda")
+
     async def test_all_files_dated(self):
         await self.tool(texte="tournoi en mai")
         await self.tool(fichier=SELF_FILE, texte="animaux : trois perroquets")

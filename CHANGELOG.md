@@ -16,6 +16,7 @@ Les versions les plus récentes sont en haut. Chaque entrée commence par un ré
 - **Rika ne répond plus « Je suis mal configuré » quand elle cherche sur Internet tout en notant quelque chose.**
 - **Rika ne répond plus « Je n'ai rien trouvé à répondre à ça. » après avoir noté ou cherché quelque chose** : si sa réponse est vide, elle la réécrit.
 - **Rika voit mieux les détails des grandes images**, comme les petits textes des captures d'écran, pour environ un centime de plus par grande image avec Opus.
+- **Une note retirée par Rika ne laisse plus une date toute seule dans la fiche.**
 
 ---
 

@@ -628,14 +628,15 @@ class MemoryStore:
         pour celles d'avant les dates), la ligne des surnoms, et celles dont la date figure dans le texte écrit
         (written : Claude la recopie quand il fusionne des lignes ou corrige sans changer l'information). Une ligne
         recopiée sans sa date reprend la sienne : réécrire le fichier ne rajeunit pas une vieille information. Une
-        même information en double (à sa date près) n'est gardée qu'une fois."""
+        même information en double (à sa date près) n'est gardée qu'une fois, et une date seule (son texte vient
+        d'être retiré) part avec lui."""
         unchanged = {line.strip() for line in before.splitlines()}
         previous = {undated(line): line for line in before.splitlines()}  # texte sans date → ligne d'avant
         month = self._this_month()
         lines, seen = [], set()
         for line in after.splitlines():
             text = undated(line)
-            if text in seen:
+            if not text or text in seen:
                 continue
             seen.add(text)
             date = DATE_PREFIX.match(line.strip())
