@@ -8,6 +8,10 @@ Les versions les plus récentes sont en haut. Chaque entrée commence par un ré
 
 ## Version 5.21
 
+*Publiée le 22 décembre 2026*
+
+> **En bref :** Sonnet 5.6 et Opus 5.6 au choix, une Rika qui voit mieux les détails des images, et moins de messages d'erreur à la place de ses réponses.
+
 ### Changements
 
 - **Rika peut utiliser Sonnet 5.6 et Opus 5.6**, aux mêmes prix que Sonnet 5.5 et Opus 5.5 : `CLAUDE_MODEL=claude-sonnet-5-6` ou `claude-opus-5-6`, une fois le bot mis à jour. Leur réflexion ne se coupe pas : `THINKING=off` y est sans effet, règle plutôt `EFFORT`.
