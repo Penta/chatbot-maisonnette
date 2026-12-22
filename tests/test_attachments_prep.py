@@ -19,7 +19,7 @@ from pypdf import PdfWriter
 
 from bot import attachments, gifs, images, pdf_files
 from bot.attachments import AttachmentReader
-from bot.images import MAX_DIMENSION, MAX_PIXELS, ImageError, prepare_image
+from bot.images import MAX_DIMENSION, MAX_PATCHES, MAX_PIXELS, ImageError, _target_size, prepare_image
 from bot.media import ImageData, user_content
 from bot.pdf_files import PdfError, prepare_pdf
 from bot.text_files import TextFileError, decode_text_file
@@ -65,13 +65,32 @@ class PrepareImageTest(unittest.TestCase):
         data = encode(Image.new("RGB", (MAX_DIMENSION, 100), "red"), "PNG")
         self.assertIs(prepare_image(data).data, data)
 
+    def test_sharp_as_claude_sees_it(self):
+        # Tailles données par la documentation de l'API : une capture d'écran courante part telle quelle, une image plus
+        # grande est réduite à ce que Claude en verrait, pas plus.
+        for size, expected in (((1920, 1080), (1920, 1080)), ((2560, 1440), (2560, 1440)),
+                               ((3840, 2160), (2576, 1449)), ((1080, 2400), (1080, 2400))):
+            with self.subTest(size=size):
+                data = encode(Image.new("RGB", size, "red"), "PNG")
+                result = prepare_image(data)
+                self.assertEqual(opened(result.data).size, expected)
+                self.assertEqual(result.data is data, size == expected)
+        # Deux limites : le grand côté, et le nombre de carrés de 28 pixels (4:3, carré).
+        for size in ((4000, 3000), (3000, 4000), (4100, 4100), (9000, 40), (1, 9000), (2576, 2576)):
+            width, height = target = _target_size(*size)
+            with self.subTest(size=size, target=target):
+                self.assertLessEqual(max(target), MAX_DIMENSION)
+                patches = math.ceil(width / 28) * math.ceil(height / 28)
+                self.assertLessEqual(patches, MAX_PATCHES)
+                self.assertTrue(max(target) == MAX_DIMENSION or patches > 0.97 * MAX_PATCHES)
+
     def test_large_png_reduced(self):
-        result = prepare_image(encode(Image.new("RGB", (3136, 1000), "blue"), "PNG"))
+        result = prepare_image(encode(Image.new("RGB", (2 * MAX_DIMENSION, 1000), "blue"), "PNG"))
         self.assertEqual(result.media_type, "image/png")  # sans perte : le texte des captures reste net
         self.assertEqual(opened(result.data).size, (MAX_DIMENSION, 500))
 
     def test_large_jpeg_reduced(self):
-        result = prepare_image(encode(Image.new("RGB", (1000, 3136), "green"), "JPEG"))
+        result = prepare_image(encode(Image.new("RGB", (1000, 2 * MAX_DIMENSION), "green"), "JPEG"))
         self.assertEqual(result.media_type, "image/jpeg")
         self.assertEqual(opened(result.data).size, (500, MAX_DIMENSION))
 
@@ -106,8 +125,8 @@ class PrepareImageTest(unittest.TestCase):
                 result = opened(prepare_image(encode(img, "TIFF")).data).convert("L")
                 self.assertEqual(result.getpixel((0, 0)), 0)
                 # À quelques niveaux près : la réduction dépasse un peu 850 et 120 au bord des zones.
-                for x, expected in ((650, 255), (1050, 128), (1567, 0)):
-                    self.assertAlmostEqual(result.getpixel((x, 0)), expected, delta=12)
+                for x, expected in ((1240, 255), (2010, 128), (2999, 0)):
+                    self.assertAlmostEqual(result.getpixel((x * result.width // 3000, 0)), expected, delta=12)
 
     def test_float_only_holes_black(self):
         img = Image.new("F", (200, 100), float("nan"))
@@ -130,10 +149,10 @@ class PrepareImageTest(unittest.TestCase):
         cases = []
         band = Image.new("F", (5003, 60), 0.5)  # fine bande de trous
         band.paste(3.4e38, (33, 10, 800, 18))
-        cases.append((band, (1000, 15), 128))
+        cases.append((band, (0.64, 0.8), 128))
         tiny = Image.new("F", (12057, 81), 0.5)  # un seul trou de 1×3 pixels
         tiny.paste(-3.4028234663852886e38, (511, 40, 512, 43))
-        cases.append((tiny, (1000, 3), 128))
+        cases.append((tiny, (0.64, 0.3), 128))
         # Scène satellite inclinée, entourée de « sans donnée » : bords en escalier.
         w, h, angle = 1794, 2854, math.radians(6)
         corners = [(w / 2 + dx * math.cos(angle) - dy * math.sin(angle),
@@ -143,11 +162,11 @@ class PrepareImageTest(unittest.TestCase):
         ImageDraw.Draw(inside).polygon(corners, fill=255)
         tilted = Image.new("F", (w, h), -3.4028234663852886e38)
         tilted.paste(100.0, mask=inside)
-        cases.append((tilted, (493, 784), 100))  # centre de l'image réduite
-        for img, pixel, expected in cases:
+        cases.append((tilted, (0.5, 0.5), 100))
+        for img, (x, y), expected in cases:  # x et y : part de la largeur et de la hauteur
             with self.subTest(size=img.size):
                 result = opened(prepare_image(encode(img, "TIFF")).data).convert("L")
-                self.assertEqual(result.getpixel(pixel), expected)
+                self.assertEqual(result.getpixel((int(x * result.width), int(y * result.height))), expected)
 
     def test_scattered_float_holes_keep_the_data(self):
         # Carte d'altitude : mer uniforme à 0 sans trou, terre (0 à 1020 m du haut en bas) parsemée de 5 %
@@ -161,8 +180,8 @@ class PrepareImageTest(unittest.TestCase):
             pixels[rng.randrange(800, w), rng.randrange(h)] = float("nan")
         result = opened(prepare_image(encode(img, "TIFF")).data).convert("L")
         # À quelques niveaux près : les trous, bouchés par la plus petite mesure, assombrissent un peu.
-        for y, expected in ((245, 64), (490, 128), (735, 191)):
-            self.assertAlmostEqual(result.getpixel((1000, y)), expected, delta=15)
+        for y, expected in ((0.25, 64), (0.5, 128), (0.75, 191)):
+            self.assertAlmostEqual(result.getpixel((result.width * 2 // 3, int(y * result.height))), expected, delta=15)
 
     def test_value_next_to_float_hole_kept(self):
         # Image non réduite : une vraie mesure collée à un trou (un point à 5000 sur un fond à 1000) n'est
@@ -244,7 +263,7 @@ class PrepareImageTest(unittest.TestCase):
 
     def test_baseline_jpeg_allowed_more_pixels(self):
         # Seuils abaissés pour ne pas fabriquer une vraie image géante.
-        img = Image.new("RGB", (3136, 1000), "green")
+        img = Image.new("RGB", (2 * MAX_DIMENSION, 1000), "green")
         with mock.patch.object(images, "MAX_PIXELS", 1000):
             self.assertEqual(opened(prepare_image(encode(img, "JPEG")).data).size, (MAX_DIMENSION, 500))
             with self.assertRaises(ImageError) as ctx:  # progressif : gardé en entier au décodage
@@ -261,12 +280,12 @@ class PrepareImageTest(unittest.TestCase):
             with self.assertRaises(ImageError) as ctx:
                 attachments.prepare_attached_image(data)
             self.assertIn("beaucoup trop grande", ctx.exception.user_message)
-        self.assertEqual(opened(prepare_image(encode(img, "PNG")).data).size, (MAX_DIMENSION, MAX_DIMENSION))
+        self.assertEqual(opened(prepare_image(encode(img, "PNG")).data).size, _target_size(4100, 4100))
 
     def test_transparent_and_palette_images_shrunk_by_strips(self):
         # Jamais une copie entière d'une grande image (400 Mo pour un PNG transparent de 40 millions de pixels), et
         # le même résultat que d'un seul coup, sans trace entre les bandes.
-        gradient = Image.linear_gradient("L").resize((2300, 1700))
+        gradient = Image.linear_gradient("L").resize((3300, 2500))
         across = gradient.transpose(Image.Transpose.FLIP_LEFT_RIGHT).rotate(90, expand=True).resize(gradient.size)
         rgba = Image.merge("RGBA", (gradient, across, gradient, across))
         palette = rgba.convert("RGB").quantize(32)
@@ -280,11 +299,11 @@ class PrepareImageTest(unittest.TestCase):
                 crop = Image.Image.crop
                 with mock.patch.object(images, "_STRIP_PIXELS", 200_000), \
                         mock.patch.object(Image.Image, "crop", lambda i, box: copied.append(box) or crop(i, box)):
-                    small = images._shrink_by_strips(img)
+                    small = images._shrink_by_strips(img, _target_size(*img.size))
                 self.assertGreater(len(copied), 1)
                 whole = img.convert(mode).resize(small.size, Image.Resampling.LANCZOS)
                 white = Image.new("RGBA", small.size, "white")  # la couleur d'un pixel transparent ne se voit pas
-                self.assertEqual((small.mode, max(small.size)), (mode, MAX_DIMENSION))
+                self.assertEqual((small.mode, small.size), (mode, _target_size(*img.size)))
                 difference = ImageChops.difference(*(Image.alpha_composite(white, i.convert("RGBA"))
                                                      for i in (small, whole)))
                 self.assertLessEqual(max(high for _, high in difference.getextrema()), 2)
@@ -294,7 +313,7 @@ class PrepareImageTest(unittest.TestCase):
         exif[0x0112] = 6  # à tourner d'un quart de tour
         for fmt in ("PNG", "TIFF"):
             with self.subTest(fmt):
-                data = encode(Image.new("RGBA", (3136, 1000), (255, 0, 0, 128)), fmt, exif=exif)
+                data = encode(Image.new("RGBA", (2 * MAX_DIMENSION, 1000), (255, 0, 0, 128)), fmt, exif=exif)
                 self.assertEqual(opened(prepare_image(data).data).size, (500, MAX_DIMENSION))
 
     def test_jpeg_decoded_small(self):
@@ -312,7 +331,7 @@ class PrepareImageTest(unittest.TestCase):
         self.assertEqual(opened(result.data).size, (MAX_DIMENSION, 250))
 
     def test_exif_orientation_applied(self):
-        img = Image.new("RGB", (3136, 1000), "green")
+        img = Image.new("RGB", (2 * MAX_DIMENSION, 1000), "green")
         exif = img.getexif()
         exif[0x0112] = 6  # photo prise téléphone tourné : à pivoter d'un quart de tour
         result = prepare_image(encode(img, "JPEG", exif=exif))
@@ -456,7 +475,7 @@ class AnimatedAttachmentTest(unittest.IsolatedAsyncioTestCase):
                 data = encode(photo, fmt, save_all=True, append_images=[extra], **options)
                 image = await self.reader.download_image(self.file(f"photo.{fmt.lower()}", data))
                 self.assertEqual((image.animated, image.frames), (False, 1))
-                self.assertEqual(max(opened(image.data).size), MAX_DIMENSION)
+                self.assertEqual(opened(image.data).size, photo.size)
 
     async def test_broken_animation_shows_first_image(self):
         # Animation illisible au-delà de sa première image : mieux vaut celle-ci que rien, et Claude le sait.

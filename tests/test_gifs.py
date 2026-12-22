@@ -177,7 +177,7 @@ class PrepareGifTest(unittest.TestCase):
                 photo.save(buffer, format=fmt, save_all=True, append_images=[extra], **options)
                 image, shown = prepare_gif(buffer.getvalue())
                 self.assertEqual((image.media_type, shown), (kind, 1))
-                self.assertEqual(max(Image.open(io.BytesIO(image.data)).size), images.MAX_DIMENSION)
+                self.assertEqual(Image.open(io.BytesIO(image.data)).size, photo.size)
 
     def test_huge_animation_not_played(self):
         # Des milliers d'images à décoder bloqueraient le bot : seule la première est envoyée.
@@ -191,7 +191,7 @@ class PrepareGifTest(unittest.TestCase):
             image, shown = prepare_gif(animation(4, "GIF", size=(4000, 4000)))
         self.assertEqual(shown, 1)
         cell.assert_not_called()
-        self.assertEqual(max(Image.open(io.BytesIO(image.data)).size), images.MAX_DIMENSION)
+        self.assertEqual(Image.open(io.BytesIO(image.data)).size, images._target_size(4000, 4000))
 
 
 class DownloadGifTest(unittest.IsolatedAsyncioTestCase):

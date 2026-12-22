@@ -13,9 +13,12 @@ from .media import ImageData
 
 logger = logging.getLogger("chatbot.images")
 
-# Claude redimensionne lui-même toute image dont le grand côté dépasse ~1568 px :
-# envoyer plus grand ne lui apporte rien.
-MAX_DIMENSION = 1568
+# Claude réduit lui-même toute image au-delà d'un grand côté de 2576 pixels, ou de 4784 carrés de 28 pixels (un token
+# chacun) : envoyer plus grand ne lui apporte rien. Limites des modèles depuis Claude 4.7 ; les plus anciens (1568 et
+# 1568) réduisent l'image reçue.
+MAX_DIMENSION = 2576
+MAX_PATCHES = 4784
+PATCH_SIZE = 28
 # Limite de l'API : 5 Mo une fois encodé en base64, soit environ 3,75 Mo bruts.
 API_MAX_BYTES = 3_750_000
 # Protection contre les images piégées : un petit fichier peut cacher des centaines de millions
@@ -65,13 +68,15 @@ def prepare_image(data: bytes) -> ImageData:
         max_pixels = MAX_JPEG_PIXELS if baseline_jpeg else MAX_WEBP_PIXELS if fmt == "WEBP" else MAX_PIXELS
         if img.width * img.height > max_pixels:
             raise Image.DecompressionBombError
-        as_is = fmt in _DIRECT_FORMATS and len(data) <= API_MAX_BYTES and max(img.size) <= MAX_DIMENSION
+        target = _target_size(*img.size)
+        # Gris 16 bits : toujours converti (voir _to_8_bits), même sans réduction.
+        as_is = (fmt in _DIRECT_FORMATS and len(data) <= API_MAX_BYTES and target == img.size
+                 and not img.mode.startswith("I"))
         original_size, original_dims = len(data), img.size
         if not as_is:
             # JPEG : décodé directement à 1/2, 1/4 ou 1/8 de sa taille, sans passer sous la taille
             # finale (sans effet sur les autres formats).
-            ratio = MAX_DIMENSION / max(img.size)
-            img.draft("RGB", (max(1, int(img.width * ratio)), max(1, int(img.height * ratio))))
+            img.draft("RGB", target)
         img.load()
     except Image.DecompressionBombError:
         raise ImageError("Cette image est beaucoup trop grande (en pixels) pour que je puisse la lire.")
@@ -83,9 +88,9 @@ def prepare_image(data: bytes) -> ImageData:
 
     img.seek(0)                      # GIF ou WebP animé : première image uniquement
     if img.mode in ("1", "P", "RGBA", "LA"):
-        img = _shrink_by_strips(img)
+        img = _shrink_by_strips(img, target)
     filled = _fill_float_holes(img) if img.mode == "F" else None
-    img.thumbnail((MAX_DIMENSION, MAX_DIMENSION), Image.Resampling.LANCZOS)
+    img.thumbnail(target, Image.Resampling.LANCZOS)
     if filled is not None:
         img = _restore_float_holes(img, *filled)
     # Après la réduction : la copie éventuelle est petite. Respecte l'orientation des photos de téléphone.
@@ -126,18 +131,28 @@ def prepare_image(data: bytes) -> ImageData:
     return result
 
 
-def _shrink_by_strips(img: Image.Image) -> Image.Image:
-    """Réduit à MAX_DIMENSION une image à transparence ou à palette, bande par bande.
+def _target_size(width: int, height: int) -> tuple[int, int]:
+    """Taille à laquelle Claude voit une image : la plus grande, mêmes proportions, qui tient dans MAX_DIMENSION et
+    MAX_PATCHES. C'est la sienne si elle y tient déjà."""
+    scale = min(1.0, MAX_DIMENSION / max(width, height))
+    while True:
+        size = max(1, round(width * scale)), max(1, round(height * scale))
+        if math.ceil(size[0] / PATCH_SIZE) * math.ceil(size[1] / PATCH_SIZE) <= MAX_PATCHES:
+            return size
+        scale *= 0.998
+
+
+def _shrink_by_strips(img: Image.Image, target: tuple[int, int]) -> Image.Image:
+    """Réduit à la taille target une image à transparence ou à palette, bande par bande.
 
     Pillow doit d'abord la convertir (palette en couleurs, sinon elle serait réduite au plus proche voisin, qui abîme
     le texte ; couleurs multipliées par la transparence). Faite d'un coup, cette copie double la mémoire : près de
     400 Mo pour un PNG transparent de 40 millions de pixels. Le résultat est le même."""
     mode = img.mode if img.mode in ("RGBA", "LA") else "RGBA" if "transparency" in img.info else "RGB"
     width, height = img.size
-    scale = max(img.size) / MAX_DIMENSION
-    if scale <= 1:
+    if target == img.size:
         return img.convert(mode)
-    small = Image.new(mode, (max(1, round(width / scale)), max(1, round(height / scale))))
+    small = Image.new(mode, target)
     step = height / small.height  # lignes de l'image pour une ligne réduite
     margin = 3 * step + 1  # lignes voisines dont le filtre LANCZOS se sert aussi
     rows = max(1, int(_STRIP_PIXELS / (width * step)))
